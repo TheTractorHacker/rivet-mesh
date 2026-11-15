@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.env
+*.log
+console/renderer/**/vendor/*.map
+console/release/
+release/
+*.exe
+*.7z
+server/.env
+server/data/

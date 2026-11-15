@@ -1,0 +1,21 @@
+# Rivet Mesh server. Usage: ./scripts/setup.sh mesh.example.com   then   docker compose up -d
+services:
+  mesh:
+    build: .
+    image: rivet-mesh-server:local
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - mesh-data:/data
+    ports:
+      # Bound to localhost: the reverse proxy on this host forwards 443 -> 4430. Change the left side only if the proxy is on another machine
+      # (and then firewall the port to that proxy).
+      - "127.0.0.1:4430:4430"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+volumes:
+  mesh-data:

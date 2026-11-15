@@ -1,0 +1,9 @@
+{
+  "appId": "com.rivetitops.console",
+  "productName": "Rivet Console",
+  "companyName": "rivetitops.com",
+  "edition": "Core Edition",
+  "copyright": "Copyright (c) rivetitops.com",
+  "protocolScheme": "rivetconsole",
+  "protocolName": "Rivet Console Link"
+}

@@ -1,0 +1,34 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<style>
+ body{margin:0;background:#14171c;color:#e6e8eb;font:14px system-ui;display:flex;align-items:center;justify-content:center;height:100vh}
+ form{width:300px;display:flex;flex-direction:column;gap:12px}
+ input{padding:10px;border-radius:6px;border:1px solid #2c323b;background:#1c2128;color:inherit}
+ button{padding:10px;border:0;border-radius:6px;background:#3b82f6;color:#fff;font-weight:600;cursor:pointer}
+ label{font-size:12px;color:#9aa4b2} #err{color:#f87171;min-height:18px;font-size:12px}
+ #trust{display:none;background:#2a2016;border:1px solid #92602a;border-radius:6px;padding:10px;font-size:12px;word-break:break-all}
+ #trust code{display:block;margin:6px 0;color:#fbbf24}
+ #tokwrap{display:none}
+</style></head><body>
+<form id="f">
+ <h2 style="margin:0 0 8px">Sign in</h2>
+ <input id="server" placeholder="Server URL, e.g. https://mesh.example.com">
+ <input id="user" placeholder="Username" autocomplete="username">
+ <input id="pass" type="password" placeholder="Password" autocomplete="current-password">
+ <input id="tokwrap" placeholder="Two-factor code">
+ <label><input id="remember" type="checkbox"> Stay signed in (OS keychain)</label>
+ <div id="trust">This server's certificate is not signed by a trusted authority. Confirm this SHA-384 fingerprint matches your server, then sign in again to trust it:<code id="hash"></code></div>
+ <div id="err"></div>
+ <button>Sign in</button>
+</form>
+<script>
+ let trustHash;
+ f.onsubmit = async (e) => { e.preventDefault(); err.textContent = '';
+  const r = await window.api.login({server:server.value.trim(),user:user.value.trim(),pass:pass.value,
+    token: tokwrap.value.trim()||undefined, remember:remember.checked, trustHash});
+  if (r.ok) return;
+  err.textContent = r.error;
+  if (r.untrustedHash) { trustHash = r.untrustedHash; hash.textContent = r.untrustedHash; trust.style.display = 'block'; err.textContent = ''; }
+  if (r.needToken) { tokwrap.style.display = 'block'; tokwrap.focus(); } };
+</script></body></html>

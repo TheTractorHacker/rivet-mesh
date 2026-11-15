@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'none'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>File manager</title>
+<link rel="stylesheet" href="files.css">
+</head><body>
+<header><h1 id="title">Files</h1><span id="status" role="status"></span><button id="close" class="plain">Close</button></header>
+<main>
+  <section class="pane" id="pane-local"></section>
+  <div class="mid">
+    <button id="send" title="Copy selected local items to the remote folder">Send &#9654;</button>
+    <button id="recv" title="Copy selected remote items to the local folder">&#9664; Receive</button>
+  </div>
+  <section class="pane" id="pane-remote"></section>
+</main>
+<section id="queue">
+  <div class="qhead"><strong>Transfers</strong><span id="qsummary"></span><span class="grow"></span>
+    <button id="cancelall" class="plain">Cancel all</button><button id="clearq" class="plain">Clear finished</button></div>
+  <div id="qrows"><div class="empty" id="qempty">No transfers. Drag items between the panes, or drop files from your desktop onto the remote pane.</div></div>
+</section>
+<div id="modal" hidden><div class="dlg" role="dialog" aria-modal="true"><h2 id="mt"></h2><p id="mm"></p><input id="mi" hidden autocomplete="off" spellcheck="false"><div class="btns" id="mb"></div></div></div>
+<script src="files.js"></script>
+</body></html>

@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src blob: data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Remote desktop</title>
+<link rel="stylesheet" href="desktop.css">
+</head><body>
+<header id="bar">
+  <button id="bCad" title="Send Ctrl+Alt+Del">Ctrl+Alt+Del</button>
+  <div class="menu"><button id="bClip" aria-haspopup="true">Clipboard</button>
+    <div class="pop" id="pClip" hidden>
+      <button id="bClipSend">Send clipboard to device</button>
+      <button id="bClipGet">Get clipboard from device</button>
+      <label><input type="checkbox" id="cClipAuto"> Sync on window focus</label>
+      <small>Text only, up to 256K characters. Auto sync sends your clipboard when this window gains focus and fetches the device clipboard when it loses focus.</small>
+    </div></div>
+  <div class="menu"><button id="bKbd" aria-haspopup="true">Keyboard</button>
+    <div class="pop" id="pKbd" hidden><div class="keys" id="keys"></div><small>On-screen keys (basic stub).</small></div></div>
+  <select id="sDisplay" title="Display" hidden></select>
+  <button id="bView" title="Do not send your mouse or keyboard to the device" aria-pressed="false">View only</button>
+  <button id="bLock" title="Lock the device's own keyboard and mouse" aria-pressed="false">Lock device input</button>
+  <button id="bFull">Fullscreen</button>
+  <div class="menu"><button id="bSet" aria-haspopup="true">Settings</button>
+    <div class="pop" id="pSet" hidden>
+      <label>Quality <input type="range" id="rQ" min="5" max="100" step="5" value="40"><output id="oQ">40</output></label>
+      <label>Remote scale <input type="range" id="rS" min="10" max="100" step="10" value="100"><output id="oS">100</output>%</label>
+      <label>Max frame rate <select id="sT"><option value="100">10 fps</option><option value="50" selected>20 fps</option><option value="33">30 fps</option><option value="20">50 fps</option></select></label>
+      <label>Encoding <select id="sE"><option value="1" selected>JPEG</option><option value="2">PNG</option><option value="4">WebP</option></select></label>
+      <label>View <select id="sFit"><option value="fit" selected>Scale to fit</option><option value="actual">Actual size</option></select></label>
+      <button id="bRefresh">Refresh screen</button>
+    </div></div>
+  <span id="status" role="status" aria-live="polite"></span>
+</header>
+<main id="stage"><canvas id="cv" tabindex="0" width="1" height="1"></canvas>
+  <div id="overlay"><div id="ovText">Connecting...</div><button id="bRetry" hidden>Reconnect</button></div>
+  <div id="drop" hidden>Drop files to send them to the device</div>
+  <div id="toast" hidden></div>
+</main>
+<script src="desktop.js"></script>
+</body></html>

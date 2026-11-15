@@ -1,0 +1,50 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<style>
+ :root{color-scheme:dark} body{margin:0;background:#14171c;color:#e6e8eb;font:14px system-ui}
+ header{display:flex;gap:12px;padding:12px 16px;border-bottom:1px solid #2c323b;align-items:center}
+ input,select{padding:8px;border-radius:6px;border:1px solid #2c323b;background:#1c2128;color:inherit}
+ input{flex:1} table{width:100%;border-collapse:collapse} th{text-align:left;color:#9aa4b2;font-weight:500;font-size:12px}
+ td,th{padding:10px 16px;border-bottom:1px solid #1f242c} tr:hover td{background:#1a1f26}
+ .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:8px;background:#6b7280}.on{background:#34d399}
+ button{padding:6px 12px;border:0;border-radius:6px;background:#3b82f6;color:#fff;cursor:pointer}button:disabled{background:#2c323b;color:#6b7280;cursor:default}
+ .split{display:inline-flex;position:relative}.split button:first-child{border-radius:6px 0 0 6px}.arrow{border-radius:0 6px 6px 0!important;border-left:1px solid #2563eb!important;padding:6px 8px!important}
+ #menu{position:fixed;background:#1c2128;border:1px solid #2c323b;border-radius:8px;padding:4px;min-width:200px;box-shadow:0 8px 24px #0008;z-index:9}#menu div{padding:8px 12px;border-radius:6px;cursor:pointer}#menu div:hover{background:#2c323b}
+ #empty{padding:32px;text-align:center;color:#9aa4b2}
+</style></head><body>
+<header><input id="q" placeholder="Search devices"><select id="g"><option value="">All groups</option></select><span id="count" style="color:#9aa4b2"></span></header>
+<table><thead><tr><th>Device</th><th>Group</th><th>OS</th><th>IP</th><th></th></tr></thead><tbody id="rows"></tbody></table>
+<div id="empty" hidden>No devices match.</div>
+<div id="menu" hidden></div>
+<div id="toast" style="position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:#7f1d1d;padding:8px 14px;border-radius:8px" hidden></div>
+<script>
+ let all = [];
+ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ function render() {
+  const q = document.getElementById('q').value.toLowerCase(), g = document.getElementById('g').value;
+  const list = all.filter((d) => (!g || d.groupName === g) && (!q || (d.name + d.os + d.ip + d.groupName).toLowerCase().includes(q)))
+    .sort((a, b) => (b.online - a.online) || a.name.localeCompare(b.name));
+  document.getElementById('rows').innerHTML = list.map((d) =>
+   `<tr><td><span class="dot ${d.online ? 'on' : ''}"></span>${esc(d.name)}</td><td>${esc(d.groupName)}</td><td>${esc(d.os)}</td><td>${esc(d.ip)}</td>
+    <td style="text-align:right">${d.online ? `<span class="split"><button data-k="desktop" data-n="${esc(d.id)}">Remote</button><button class="arrow" data-menu="${esc(d.id)}" title="More">&#9662;</button></span>` : '<span style="color:#6b7280">Offline</span>'}</td></tr>`).join('');
+  document.getElementById('empty').hidden = list.length > 0;
+  document.getElementById('count').textContent = `${list.filter((d) => d.online).length} online / ${all.length}`;
+ }
+ function load(d) {
+  all = d; const sel = document.getElementById('g'), cur = sel.value;
+  sel.innerHTML = '<option value="">All groups</option>' + [...new Set(d.map((x) => x.groupName))].map((n) => `<option>${esc(n)}</option>`).join('');
+  sel.value = cur; render();
+ }
+ q.oninput = g.onchange = render;
+ const menu = document.getElementById('menu'), toast = document.getElementById('toast');
+ async function go(kind, node) { menu.hidden = true; const r = await window.api.openDevice(kind, node); if (r && !r.ok) { toast.textContent = r.error || 'Could not open'; toast.hidden = false; setTimeout(() => toast.hidden = true, 4000); } }
+ document.addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) { menu.hidden = true; return; }
+  if (b.dataset.k) return go(b.dataset.k, b.dataset.n);
+  if (b.dataset.menu) { const id = b.dataset.menu, r = b.getBoundingClientRect(); menu.style.top = r.bottom + 4 + 'px'; menu.style.left = Math.max(8, r.right - 200) + 'px';
+   menu.innerHTML = [['desktop','Remote desktop'],['terminal','Terminal'],['terminal-ps','PowerShell (admin)'],['files','Files'],['chat','Chat']].map(([k,l]) => `<div data-k="${k}">${l}</div>`).join(''); menu.dataset.node = id; menu.hidden = false; e.stopPropagation(); }
+ });
+ menu.addEventListener('click', (e) => { const k = e.target.dataset && e.target.dataset.k; if (k) go(k, menu.dataset.node); });
+ window.api.listDevices().then(load); window.api.onDevices(load);
+</script></body></html>

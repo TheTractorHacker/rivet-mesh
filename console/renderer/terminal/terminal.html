@@ -1,0 +1,20 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:">
+<title>Terminal</title>
+<link rel="stylesheet" href="vendor/xterm.css">
+<style>
+ :root{color-scheme:dark} html,body{height:100%;margin:0;background:#14171c;color:#e6e8eb;font:13px system-ui}
+ body{display:flex;flex-direction:column}
+ #bar{display:flex;gap:12px;align-items:center;padding:6px 12px;border-bottom:1px solid #2c323b;min-height:20px}
+ #state{width:9px;height:9px;border-radius:50%;background:#6b7280} #state.on{background:#34d399} #state.wait{background:#fbbf24}
+ #status{flex:1;color:#9aa4b2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ button{padding:4px 12px;border:0;border-radius:6px;background:#3b82f6;color:#fff;cursor:pointer} button[hidden]{display:none}
+ #wrap{flex:1;min-height:0;padding:6px 0 0 8px;box-sizing:border-box} #term{height:100%}
+</style></head><body>
+<div id="bar"><span id="state"></span><span id="status">Connecting...</span><button id="re" hidden>Reconnect</button></div>
+<div id="wrap"><div id="term"></div></div>
+<script src="vendor/xterm.js"></script>
+<script src="vendor/addon-fit.js"></script>
+<script src="terminal.js"></script>
+</body></html>

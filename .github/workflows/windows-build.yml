@@ -1,0 +1,249 @@
+name: Windows installer
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:          # never pull_request_target
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-build-${{ github.ref }}
+  # Only superseded PR runs are cancelled; main and tag (release) builds always finish.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Runs for every trigger, including PRs. Has NO access to secrets or repository variables
+  # that matter: it never receives the signing certificate or the update URL.
+  unsigned:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: console
+        shell: bash
+    env:
+      RIVET_UPDATE_URL: ''
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      # Actions pinned by full commit SHA (tag noted in the comment).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: console/package-lock.json
+
+      # A release build carries the tag's version inside the app (what the console reports to Rivet and shows in Help).
+      - name: Set version from tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: npm pkg set version="${GITHUB_REF_NAME#v}"
+
+      # No lifecycle scripts: the console has no native modules and electron-builder downloads Electron itself.
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Type-check and compile
+        run: npx tsc -p .
+
+      - name: Pure-node unit tests
+        run: npm run test:unit
+
+      - name: Packaging config guard tests
+        run: npm run test:packaging
+
+      - name: Build installer (unsigned, no update feed)
+        run: npx electron-builder --win nsis --config build/electron-builder.config.js --publish never
+
+      # win-unpacked is exactly what the NSIS installer packs.
+      - name: Smoke test package contents
+        run: node build/verify-package.js release/win-unpacked absent
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rivet-console-windows-unsigned
+          path: |
+            console/release/*.exe
+            console/release/*.blockmap
+          if-no-files-found: error
+          retention-days: 14
+
+  # Never runs for pull_request or workflow_dispatch. Signing secrets live in the "release-signing"
+  # GitHub Environment (restrict it to main and v* tags, add required reviewers). They are exposed
+  # only to the single build step, never to npm install, tsc or tests.
+  signed:
+    # Only when the repository variable WIN_SIGNING is 'true' (a certificate is configured in the release-signing environment).
+    if: vars.WIN_SIGNING == 'true' && github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    needs: unsigned
+    runs-on: windows-latest
+    timeout-minutes: 30
+    environment: release-signing
+    defaults:
+      run:
+        working-directory: console
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: console/package-lock.json
+
+      # A release build carries the tag's version inside the app (what the console reports to Rivet and shows in Help).
+      - name: Set version from tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: npm pkg set version="${GITHUB_REF_NAME#v}"
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Type-check and compile
+        run: npx tsc -p .
+
+      - name: Pure-node unit tests
+        run: npm run test:unit
+
+      - name: Packaging config guard tests
+        run: npm run test:packaging
+
+      - name: Require signing configuration
+        env:
+          HAS_CERT: ${{ secrets.WIN_CSC_LINK != '' && secrets.WIN_CSC_KEY_PASSWORD != '' }}
+          WIN_PUBLISHER_NAME: ${{ vars.WIN_PUBLISHER_NAME }}
+        run: |
+          [ "$HAS_CERT" = "true" ] || { echo "::error::WIN_CSC_LINK / WIN_CSC_KEY_PASSWORD missing in the release-signing environment"; exit 1; }
+          [ -n "$WIN_PUBLISHER_NAME" ] || { echo "::error::WIN_PUBLISHER_NAME (certificate subject CN) is required for signed builds"; exit 1; }
+
+      - name: Build installer (signed)
+        env:
+          CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          WIN_PUBLISHER_NAME: ${{ vars.WIN_PUBLISHER_NAME }}
+          RIVET_UPDATE_URL: ${{ vars.RIVET_UPDATE_URL }}   # optional; empty => no feed. The config fails if set without a publisher/cert.
+        run: npx electron-builder --win nsis --config build/electron-builder.config.js --publish never
+
+      - name: Smoke test package contents
+        env:
+          RIVET_UPDATE_URL: ${{ vars.RIVET_UPDATE_URL }}
+        run: |
+          if [ -n "$RIVET_UPDATE_URL" ]; then feed=present; else feed=absent; fi
+          node build/verify-package.js release/win-unpacked "$feed"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rivet-console-windows-signed
+          path: |
+            console/release/*.exe
+            console/release/latest.yml
+            console/release/*.blockmap
+          if-no-files-found: error
+          retention-days: 30
+
+  # The server distribution: validation tests plus a run of the real pinned MeshCentral. No secrets, read-only token.
+  server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - name: Install dependencies (no lifecycle scripts)
+        run: npm ci --omit=dev --ignore-scripts
+      - name: Configuration tests
+        run: npm test
+      - name: Integration test against the pinned MeshCentral
+        run: node test/integration.js
+      - name: Package the server bundle
+        if: startsWith(github.ref, 'refs/tags/v')
+        working-directory: .
+        run: |
+          set -euo pipefail
+          ver="${GITHUB_REF_NAME#v}"
+          mkdir -p out
+          tar --exclude=node_modules --exclude=data --exclude=.env -czf "out/rivet-mesh-server-${ver}.tar.gz" server
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: rivet-mesh-server-bundle
+          path: out/*.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+  # Publishes a GitHub Release for tags v*. The ONLY job with write access, and it never runs repository code: it downloads the
+  # already-built artifact, names it, hashes it and uploads it. A tag containing '-' (v0.1.0-rc.1) is a pre-release; a plain
+  # tag (v0.1.0) is a normal release and becomes "latest", which is what the stable download link points at.
+  release:
+    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.unsigned.result == 'success' && needs.server.result == 'success' && (needs.signed.result == 'success' || needs.signed.result == 'skipped')
+    needs: [unsigned, signed, server]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download the signed build when there is one, otherwise the unsigned build
+        id: pick
+        run: echo "signed=${{ needs.signed.result == 'success' }}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ steps.pick.outputs.signed == 'true' && 'rivet-console-windows-signed' || 'rivet-console-windows-unsigned' }}
+          path: dist
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rivet-mesh-server-bundle
+          path: dist
+
+      - name: Name the files, hash them, publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          SIGNED: ${{ steps.pick.outputs.signed }}
+        run: |
+          set -euo pipefail
+          cd dist
+          shopt -s nullglob
+          files=( Rivet-Console*.exe )
+          [ "${#files[@]}" -eq 1 ] || { echo "::error::expected exactly one installer, found ${#files[@]}"; exit 1; }
+          ver="${TAG#v}"
+          versioned="Rivet-Console-Setup-${ver}-x64.exe"
+          [ "${files[0]}" = "$versioned" ] || mv "${files[0]}" "$versioned"
+          cp "$versioned" Rivet-Console-Setup.exe        # stable name: .../releases/latest/download/Rivet-Console-Setup.exe
+          bundle="rivet-mesh-server-${ver}.tar.gz"
+          [ -f "$bundle" ] || { echo "::error::server bundle missing"; exit 1; }
+          sha256sum "$versioned" Rivet-Console-Setup.exe "$bundle" > SHA256SUMS.txt
+          flags=()
+          case "$TAG" in *-*) flags+=(--prerelease) ;; *) flags+=(--latest) ;; esac
+          {
+            echo "Rivet Console ${ver} for Windows 10 and 11 (x64)."
+            echo
+            if [ "$SIGNED" = "true" ]; then
+              echo "This installer is code-signed."
+            else
+              echo "**This installer is NOT code-signed.** Windows SmartScreen will warn: choose More info, then Run anyway. Verify the download against SHA256SUMS.txt."
+            fi
+            echo
+            echo "Assets: the Windows console installer (per user, no administrator rights), and rivet-mesh-server-${ver}.tar.gz (the Rivet-branded MeshCentral server distribution: container, configuration and setup scripts; see server/README.md)."
+            echo
+            echo "SHA-256: see SHA256SUMS.txt"
+          } > notes.md
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Rivet Console ${ver}" --notes-file notes.md --verify-tag "${flags[@]}" \
+            "$versioned" Rivet-Console-Setup.exe "$bundle" SHA256SUMS.txt

@@ -1,0 +1,51 @@
+# Windows test plan (manual)
+
+Everything in the automated suites ran on Linux against a fake Core and a throwaway MeshCentral. Nothing below has been run on real Windows yet. Work through it top to bottom; record PASS/FAIL and, for any FAIL, attach `console.log` (Help > Open log folder; it holds no passwords or tokens).
+
+Setup: a Windows 10 or 11 test machine for the console (snapshot first) and a second Windows machine, VM or Sandbox running the MeshAgent as the controlled device. Sandbox: set ClipboardRedirection to Disable or the clipboard tests prove nothing. Server: your MeshCentral server (valid certificate, WebSockets must pass any proxy) (valid certificate, WebSockets pass the proxy).
+
+## A. Install (console machine)
+| # | Step | Expect |
+|---|---|---|
+| A1 | Copy the installer, run it (SmartScreen: More info > Run anyway while unsigned) | No UAC prompt; per-user install |
+| A2 | Finish the wizard | Start menu and desktop shortcuts; entry in Settings > Apps |
+| A3 | Start the app | A small status window "Rivet Console is ready..." and NO sign-in screen (direct mode is off by default) |
+| A4 | Help > Open log folder | Opens `%APPDATA%\bg-console\logs`; `console.log` has a "start v0.1.0 ..." line |
+| A5 | Admin PowerShell: `New-Item HKLM:\Software\RivetConsole -Force; New-ItemProperty HKLM:\Software\RivetConsole -Name AllowDirectMode -Value 1 -PropertyType DWord -Force`, restart the app | Sign-in screen appears (log: "direct mode ON (machine policy)") |
+| A6 | Delete the value, restart | Back to the status window |
+
+## B. Direct mode (until Core's launch flow exists; needs A5)
+| # | Step | Expect |
+|---|---|---|
+| B1 | Sign in with the MeshCentral account | Device list; the controlled device has a green dot |
+| B2 | Remote (desktop), someone signed in on the device | Window "<host> Connected  fps:N"; the picture matches the device |
+| B3 | Remote with nobody signed in or the screen locked | "Waiting for a desktop on the device..." (not an error, not closed) |
+| B4 | Mouse, keyboard, Win key, Ctrl+Alt+Del button | Reach the device |
+| B5 | Copy text here, paste on the device; copy there, paste here | Both directions (clipboard text only) |
+| B6 | Drag a file from Explorer onto the desktop window | Uploads; lands in `C:\Users\Public\Desktop` on the device; progress shown |
+| B7 | Files: both panes, drive roots on the remote side | Drives listed; Send/Receive/rename/delete/new folder work; a 1 GB transfer has a matching SHA-256 |
+| B8 | Terminal and PowerShell (admin) | Opens, runs a command, resize works |
+| B9 | Responsiveness: open a folder with thousands of files, keep a desktop session open, minimise and restore it | No "Not Responding"; list scrolls; the session resumes |
+| B10 | Chat (direct mode only in v1) | A chat page opens in the end user's browser on the device (needs a signed-in user) |
+
+## C. Launch flow (needs Core's redeem/events branch)
+| # | Step | Expect |
+|---|---|---|
+| C1 | Click Connect in Rivet (switch on) with direct mode OFF | The console opens; first launch asks "Allow Rivet at <origin>..." then the Mesh server/domain; no sign-in |
+| C2 | Same link again (replay) | "This link has expired or was already used. Launch again from Rivet." |
+| C3 | Wait over 60 s, then open the link | Same message |
+| C4 | Policy "approve" client | The console shows Core's message; no session |
+| C5 | Console older than `min_console_version` | "Update Rivet Console" |
+| C6 | Win+R `rivetconsole://connect?v=1&origin=https%3A%2F%2Fexample.com&code=AAAA` | Refused (bad code); nothing sent to example.com |
+| C7 | Click Connect with the console not installed | The edition offers the download and "Open in browser instead" |
+| C8 | After a session: Core audit view | Issued, Redeemed, session start/end and file events (marked "reported by console (unverified)") with the technician's account |
+| C9 | Switch off in Core, click Connect | Behaves exactly as before the console existed |
+
+## D. Update and uninstall
+| # | Step | Expect |
+|---|---|---|
+| D1 | Install a newer build over the old one | Upgrades; approved origins kept |
+| D2 | Uninstall in Settings > Apps | Shortcuts and `HKCU\Software\Classes\rivetconsole` removed; `%APPDATA%` kept |
+
+## E. What to measure on Windows (not measurable on Linux)
+Idle CPU of the app with a static desktop session open; fps with a busy screen; behaviour with display scaling at 125/150%; first-launch time (antivirus scanning the install folder); drive listing with a disconnected network drive mapped (must not freeze).

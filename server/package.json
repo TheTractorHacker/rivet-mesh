@@ -1,0 +1,25 @@
+{
+  "name": "rivet-mesh-server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Rivet-branded, pinned distribution of MeshCentral: configuration, container and setup scripts (no MeshCentral code is modified)",
+  "license": "GPL-3.0-only",
+  "scripts": {
+    "render-config": "node scripts/render-config.js",
+    "start": "node scripts/start.js",
+    "test": "node test/render-config.test.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "meshcentral": "https://github.com/Ylianst/MeshCentral/archive/36730aae983e54d012140b3ee262e5a14a8580db.tar.gz"
+  },
+  "overrides": {
+    "qs": "6.17.1",
+    "node-forge": "1.4.3",
+    "express-handlebars": "9.0.6",
+    "glob": "14.0.6",
+    "minimatch": "11.0.8"
+  }
+}
