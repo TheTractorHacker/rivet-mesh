@@ -25,3 +25,8 @@ export function promptHook(env: NodeJS.ProcessEnv = process.env): PromptHook | n
 export function linkRate(env: NodeJS.ProcessEnv = process.env): number | undefined {
   const n = Number(env.RIVET_CONSOLE_TEST_LINK_RATE); return Number.isInteger(n) && n > 0 && n <= 100000 ? n : undefined;
 }
+
+/** RIVET_CONSOLE_TEST_CLOSE=cancel|finish: answers the "file transfer still running" close prompt without UI. */
+export function closeChoice(env: NodeJS.ProcessEnv = process.env): 'cancel' | 'finish' | null {
+  const a = env.RIVET_CONSOLE_TEST_CLOSE; return a === 'cancel' || a === 'finish' ? a : null;
+}

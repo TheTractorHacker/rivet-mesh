@@ -34,6 +34,19 @@ location / {
 
 Zoraxy, Traefik and others work the same way: forward HTTPS to port 4430 with WebSockets enabled.
 
+### Install from the published image
+
+Tagged releases publish a ready-made image (linux/amd64 only), so nothing is built on your machine:
+
+```
+cd server        # or unpack rivet-mesh-server-<version>.tar.gz from the release and cd server
+./scripts/setup.sh mesh.example.com 10.0.0.5
+RIVET_MESH_IMAGE_TAG=0.1.0 docker compose -f docker-compose.image.yml up -d
+./scripts/create-account.sh admin --admin
+```
+
+The image is `ghcr.io/thetractorhacker/rivet-mesh-server:<version>`; `:latest` follows the newest plain `vX.Y.Z` release and is never moved by a pre-release (`-rc.N`) tag. Pin an exact version in production. `docker-compose.image.yml` has the same hardening as `docker-compose.yml` (read-only root, tmpfs `/tmp`, no capabilities, `no-new-privileges`, port bound to `127.0.0.1`). The image is tested in CI before it is pushed (starts, becomes healthy, refuses invalid configuration, runs with a read-only root), but build provenance and SBOM attestations are not enabled yet, and arm64 is not published.
+
 ## Without Docker
 
 ```
@@ -72,6 +85,38 @@ Technician accounts get a random password nobody knows: Rivet signs them in with
 
 MeshCentral builds each agent installer **for one server and one device group** (it carries your server's address and identity), so it cannot be a generic download. In MeshCentral choose *Add Agent* for a device group, or give Rivet's agent portal your server's agent link. Because of the branding settings above, the installed agent appears on the computer as **Rivet Remote Agent** (service `RivetAgent`) with your icon and company name.
 
+## Provisioner API (optional, off by default)
+
+A small JSON service that runs next to MeshCentral so that Rivet (or a script) can set things up with plain HTTP calls instead of manual steps: create and remove technician accounts, create device groups, link an account to a group with a rights preset (`support` or `view`), and mint a Windows agent install link per device group. Full reference with request and response examples and every error code: [`docs/design/provisioner-api.md`](../docs/design/provisioner-api.md).
+
+Turn it on by setting a secret in `.env` (nothing runs and no port opens without it):
+
+```
+RIVET_PROVISIONER_SECRET=$(openssl rand -hex 32)      # 32+ random characters, refused if weaker
+RIVET_PROVISIONER_ALLOW=203.0.113.10                  # who may call it (IP/CIDR list); default: loopback only
+RIVET_PROVISIONER_TRUSTED_PROXY=10.0.0.5              # your proxy, so the allow list and rate limits see the real caller
+```
+
+Then restart. It listens on `127.0.0.1:4440` (plain HTTP): put it behind your TLS proxy like MeshCentral itself, for example Caddy `handle_path /provisioner/* { reverse_proxy 127.0.0.1:4440 }`. **The secret must only travel over HTTPS between the caller and the proxy.** With Docker the port is published on `127.0.0.1:4440`.
+
+- It talks to MeshCentral only through MeshCentral's own control channel, as a dedicated service account (`rivet-provisioner`) with **one** site right (manage users), not as an administrator. The account is created automatically on first start (a short-lived bootstrap administrator makes it and is then deleted; no password is ever known or stored). Details and the proof of the minimal right are in the reference.
+- Technician accounts it creates are not administrators, have no site rights beyond "no new groups", and get a random password nobody sees: they sign in with Rivet's login cookies only.
+- Presets: `support` = remote control, file manager, terminal and agent console, chat/notify, device details; `view` = view-only desktop and device details. Neither can administer a group or manage users.
+- It only sees device groups its service account created (or was added to). Groups an operator made by hand in the Mesh web UI are invisible to it, and creating a group of the same name through the API then makes a second group (MeshCentral reports no collision).
+- It only changes or deletes accounts it created itself (marker realname plus the technician site right); ordinary accounts are refused with `protected_account`.
+- Rivet Core must also audit its calls: the provisioner log records operation, validated names and result, and Mesh's event log shows only the service account.
+- Abuse limits: constant-time bearer check, IP allow list, per-caller rate limit and lock-out after repeated wrong secrets, 4 KB JSON-only bodies, strict routes, no CORS, nothing cached, secrets and bodies never logged.
+- The agent link is MeshCentral's own invitation link (a page limited to the Windows installers, no login needed, expires after 1 to 24 hours). The page's download button uses a cookie that is valid for about two minutes; reloading the same link gives a new one.
+
+| Setting | Meaning |
+|---|---|
+| `RIVET_PROVISIONER_SECRET` | enables the provisioner; 32+ random characters |
+| `RIVET_PROVISIONER_BIND`, `_PORT` | listen address (default `127.0.0.1`) and port (default `4440`) |
+| `RIVET_PROVISIONER_ALLOW` | IP/CIDR list of allowed callers (default `127.0.0.1,::1`) |
+| `RIVET_PROVISIONER_TRUSTED_PROXY` | IP/CIDR list of proxies whose `X-Forwarded-For` is believed. **Set it when a reverse proxy is in front** (a startup warning is logged when unset): otherwise all callers share the proxy's address |
+| `RIVET_PROVISIONER_MAX_CONNECTIONS` | simultaneous connections (default 64) |
+| `RIVET_PROVISIONER_RATE_LIMIT`, `_TIMEOUT_MS` | requests per minute per caller (120), Mesh call timeout (15000) |
+
 ## Updating and backups
 
 - Update: bump the pinned `meshcentral` version in `package.json` (and `package-lock.json`), run the tests below, rebuild the image. Keep up with MeshCentral releases for security fixes.
@@ -92,6 +137,8 @@ When MeshCentral publishes a release that contains these fixes, move the pin bac
 
 ```
 npm ci --omit=dev
-npm test                      # validation of the configuration renderer
+npm test                      # unit tests: configuration renderer, provisioner (config, security, API with a fake Mesh, control client, bootstrap)
+npm run test:integration      # real MeshCentral: test/integration.js (port 4441), then the provisioner end to end in proxy mode (4442/4443) and selfsigned mode (4444/4445)
 node test/integration.js      # real MeshCentral on port 4441: starts, login key signs a cookie in, forged cookie refused, branding present
+node test/provisioner-integration.js [proxy|selfsigned]   # PROV_IT_SLOW=1 adds a 2-minute check of the download-cookie lifetime
 ```

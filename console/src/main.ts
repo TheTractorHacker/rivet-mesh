@@ -16,7 +16,9 @@ import { OriginStore, electronPrompter } from './launch/origins';
 import { electronTransport } from './launch/http';
 import { showNotice } from './launch/banner';
 import { readDirectMode } from './policy';
-import { setFilesAudit, getTransferQueue } from './files/host';
+import { setFilesAudit, getTransferQueue, anyTransferActive } from './files/host';
+import { handleDesktopDrop, whenDropsQueued, dropDir, dropsInFlight } from './launch/drop';
+import type { EffectiveCapabilities } from './launch/capabilities';
 mark('main script start'); log(`startup: requires took ${Date.now() - T_REQ0} ms`);
 
 /**
@@ -60,10 +62,9 @@ const PROTOCOL = 'rivetconsole';
 /** Development/test exception: an http://localhost Rivet origin. Never available in a packaged build. */
 // Development flag, read from a module that is not part of the packaged app (launch/devhooks.ts): absent in release builds.
 const TEST_LINK_RATE = (() => { if (app.isPackaged) return undefined; try { return (require('./launch/devhooks') as typeof import('./launch/devhooks')).linkRate(); } catch { return undefined; } })();
+const TEST_CLOSE = (() => { if (app.isPackaged) return null; try { return (require('./launch/devhooks') as typeof import('./launch/devhooks')).closeChoice(); } catch { return null; } })();
 const DEV_LOCALHOST = (() => { if (app.isPackaged) return false; try { return (require('./launch/devhooks') as typeof import('./launch/devhooks')).devLocalhost(); } catch { return false; } })();
 
-/** Where files dropped on a remote desktop land. Public Desktop is visible to every Windows user. */
-function dropDir(os: string): string { return /windows/i.test(os) ? 'C:\\Users\\Public\\Desktop' : '/tmp/rivet-transfers'; }
 
 /** Direct mode only: a device from the signed-in technician's own Mesh list. Launch sessions never come through here. */
 function openSession(kind: Kind, nodeid: string): { ok: boolean; error?: string } {
@@ -79,8 +80,8 @@ function openSession(kind: Kind, nodeid: string): { ok: boolean; error?: string 
 }
 
 /** A launch session's window, bound to that session's OWN client (never the direct-mode one). Chat is not launchable. */
-function openLaunchSession(kind: string, node: string, dev: { name: string; os: string }, c: MeshClient): OpenResult {
-  if (kind === 'desktop') return desktop!.openWindow(node, dev.name, { client: c });
+function openLaunchSession(kind: string, node: string, dev: { name: string; os: string }, c: MeshClient, caps: EffectiveCapabilities): OpenResult {
+  if (kind === 'desktop') return desktop!.openWindow(node, dev.name, { client: c, caps });
   if (kind === 'terminal' || kind === 'terminal-ps') return { ok: true, window: openTerminalWindow({ id: node, name: dev.name }, kind === 'terminal' ? 1 : 6, c) };
   if (kind === 'files') return { ok: true, window: openFileManager(c, { id: node, name: dev.name, os: dev.os }) };
   return { ok: false, error: 'This session type is not supported.' };
@@ -197,8 +198,11 @@ app.whenReady().then(async () => {
     status: pushStatus,
     log,
     drain: (c, node) => new Promise<void>((resolve) => {
-      const q = getTransferQueue(c, node); if (q.active === 0) return resolve();
-      const t = setTimeout(resolve, 10 * 60 * 1000); q.once('idle', () => { clearTimeout(t); resolve(); });
+      // a drop that is still being enumerated has no jobs yet: wait for it to queue them, then for the queue to go idle
+      void whenDropsQueued(c).then(() => {
+        const q = getTransferQueue(c, node); if (q.active === 0) return resolve();
+        const t = setTimeout(resolve, 10 * 60 * 1000); q.once('idle', () => { clearTimeout(t); resolve(); });
+      });
     }),
   });
   // Audit hooks: events from windows that belong to a launch session are reported to Core; direct-mode windows report nothing.
@@ -210,12 +214,19 @@ app.whenReady().then(async () => {
   registerChat(ipcMain, () => client);
   desktop = registerDesktop(ipcMain, {
     getClient: () => client,
-    onDrop: (d) => {
-      const c = d.client; if (!c) return;
-      const os = launch?.sessionOf(c)?.os ?? devices.find((x) => x.id === d.nodeid)?.os;
-      if (os === undefined) return;
-      uploadToDevice(c, d.nodeid, d.paths, dropDir(os)).catch(() => { /* surfaced in the transfer queue */ });
-    },
+    ...(TEST_CLOSE ? { confirmClose: async () => TEST_CLOSE } : {}),
+    // The upload runs on the client that belongs to THIS window: a launch session's own client, or (direct mode) the signed-in one.
+    // No client means no upload and a visible message, never a silent drop.
+    onDrop: (d) => handleDesktopDrop({
+      sessionOf: (c) => launch?.sessionOf(c),
+      directOs: (nodeid) => devices.find((x) => x.id === nodeid)?.os,
+      upload: async (c, nodeid, paths, dir) => {
+        const q = getTransferQueue(c, nodeid);
+        const b = await uploadToDevice(c, nodeid, paths, dir, 'rename', { createDir: true });
+        return { queue: q, ids: b.ids };
+      },
+      dropDir, log,
+    }, { nodeid: d.nodeid, paths: d.paths, client: d.client }),
     onClipSync: (i) => launch?.sessionOf(i.client)?.reporter.add(i.on ? 'clipboard_sync_on' : 'clipboard_sync_off'),
   });
 
@@ -237,7 +248,7 @@ app.whenReady().then(async () => {
   const flushLinks = () => { for (const l of earlyLinks.splice(0)) launch!.handleLink(l); };
 
   if (!directMode) {
-    win.setSize(460, 300); win.center();
+    win.setSize(460, 350); win.center();
     await win.loadFile(page('status.html'));
     flushLinks();
     return;
@@ -255,7 +266,14 @@ app.whenReady().then(async () => {
 
 app.on('window-all-closed', async () => {
   // Let a launch that is still starting finish (it opens a window), and let final audit reports go out, before quitting.
-  const t0 = Date.now();
-  while (launch && (launch.busy > 0 || launch.activeSessions > 0) && Date.now() - t0 < 15000) await new Promise((r) => setTimeout(r, 200));
+  // A running file transfer keeps the app alive until it finishes (the window-close prompt already let the technician cancel it):
+  // the 15 s grace counts from the last moment a transfer was active; the hard cap is the drain's own 10 minutes plus margin.
+  const start = Date.now(); let t0 = start, told = false;
+  while (launch && (launch.busy > 0 || launch.activeSessions > 0)) {
+    const xfer = anyTransferActive() || dropsInFlight() > 0;
+    if (xfer) { t0 = Date.now(); if (!told) { told = true; log('quit deferred: a file transfer is still running'); try { if (Notification.isSupported()) new Notification({ title: 'Rivet Console', body: 'A file transfer is still running. Rivet Console will close when it finishes.' }).show(); } catch { /* notification is best effort */ } } }
+    if (Date.now() - t0 >= 15000 || Date.now() - start >= 11 * 60 * 1000) break;
+    await new Promise((r) => setTimeout(r, 200));
+  }
   if (BrowserWindow.getAllWindows().length === 0) app.quit();
 });

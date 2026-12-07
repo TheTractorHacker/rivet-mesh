@@ -3,22 +3,22 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <title>Rivet Console</title>
 <style>
- body{margin:0;background:#14171c;color:#e6e8eb;font:14px system-ui;padding:24px;box-sizing:border-box}
+ body{margin:0;overflow:auto;background:#14171c;color:#e6e8eb;font:14px system-ui;padding:24px;box-sizing:border-box}
  h2{margin:0 0 6px;font-size:16px} p{margin:6px 0} .muted{color:#9aa4b2;font-size:12px}
  #msgs{margin-top:14px;display:flex;flex-direction:column;gap:6px}
  .m{padding:8px 10px;border-radius:6px;background:#1c2128;font-size:13px;overflow-wrap:anywhere}
  .m.error{background:#2a1618;border:1px solid #7f2c33;color:#fca5a5}
- #admin{margin-top:14px;font-size:12px;color:#9aa4b2;border-top:1px solid #2c323b;padding-top:10px}
+ #admin{margin-top:12px;font-size:12px;color:#9aa4b2;border-top:1px solid #2c323b;padding-top:10px}
 </style></head><body>
 <h2>Rivet Console is ready.</h2>
 <p>Launch sessions from Rivet.</p>
 <p class="muted" id="ver"></p>
-<div id="msgs" aria-live="polite"></div>
 <div id="admin" hidden>Administrator note: direct sign-in (the sign-in screen and device list) is off. It can only be turned on by machine policy, not by a user.</div>
+<div id="msgs" aria-live="polite"></div>
 <script>
  // All remote-derived text goes in with textContent, never innerHTML.
  const msgs = document.getElementById('msgs');
- function add(m) { const d = document.createElement('div'); d.className = 'm ' + (m.level === 'error' ? 'error' : ''); d.textContent = String(m.text); msgs.prepend(d); while (msgs.children.length > 6) msgs.lastChild.remove(); }
+ function add(m) { const d = document.createElement('div'); d.className = 'm ' + (m.level === 'error' ? 'error' : ''); d.textContent = String(m.text); msgs.prepend(d); while (msgs.children.length > 3) msgs.lastChild.remove(); }
  window.api.getStatus().then((s) => { document.getElementById('ver').textContent = 'Version ' + s.version; if (!s.directMode) document.getElementById('admin').hidden = false; (s.messages || []).forEach(add); });
  window.api.onStatus(add);
 </script></body></html>

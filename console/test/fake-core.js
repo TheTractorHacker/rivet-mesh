@@ -19,6 +19,7 @@ function mintCookie(userid, once = true) {
 /**
  * Modes (set per code at mint time; default 'valid'):
  *  valid, approval_required, client_too_old, rate_limited, slow (12 s), oversize (>64 KB body), redirect (302), malformed (bad JSON),
+ *  (option capabilities: <any JSON> adds the optional redeem field `capabilities` verbatim)
  *  wrong_report_origin, mesh_http, domain_mismatch, user_mismatch, notify, paths (report.paths true), http500, bad_kind, events_401
  */
 async function startFakeCore(opts = {}) {
@@ -28,7 +29,7 @@ async function startFakeCore(opts = {}) {
     codes: new Map(), sessions: new Map(), minVersion: opts.minVersion || '9.9.9', eventsStatus: 200,
     mintCode(o = {}) {
       const code = b64url(32); core.codes_minted.push(code);
-      core.codes.set(crypto.createHash('sha256').update(code).digest('hex'), { used: false, expires: Date.now() + (o.ttlMs ?? 60000), kind: o.kind || 'terminal', mode: o.mode || 'valid', node: o.node || core.node });
+      core.codes.set(crypto.createHash('sha256').update(code).digest('hex'), { used: false, expires: Date.now() + (o.ttlMs ?? 60000), kind: o.kind || 'terminal', mode: o.mode || 'valid', node: o.node || core.node, capabilities: o.capabilities });
       return code;
     },
     expireAll() { for (const c of core.codes.values()) c.expires = 0; },
@@ -69,6 +70,7 @@ async function startFakeCore(opts = {}) {
         const sid = 'sess_' + b64url(9);
         const tok = 'rpt_' + b64url(24);
         core.sessions.set(sid, { token: tok, node: rec.node, kind: rec.kind });
+        core.lastRecord = rec;
         const resp = {
           ok: true, session_id: sid, node: nodeId, kind: m === 'bad_kind' ? 'chat' : rec.kind,
           technician: { username: 'testadmin', display: 'Test Admin' },
@@ -77,6 +79,8 @@ async function startFakeCore(opts = {}) {
           report: { url: m === 'wrong_report_origin' ? 'https://evil.example/api/v1/endpoint_console/events' : `${core.origin}/api/v1/endpoint_console/events`, token: tok, paths: m === 'paths' },
           unknown_future_field: { anything: true },
         };
+        // Optional field proposed in docs/design/contract-proposal-capabilities.md. mintCode({ capabilities: {...} }); absent = field omitted.
+        if (rec.capabilities !== undefined) resp.capabilities = rec.capabilities;
         return json(res, 200, resp);
       }
 

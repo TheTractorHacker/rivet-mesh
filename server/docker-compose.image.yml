@@ -1,0 +1,32 @@
+# Rivet Mesh server from the PUBLISHED image (nothing is built on your machine).
+# Usage:  ./scripts/setup.sh mesh.example.com 10.0.0.5   then   docker compose -f docker-compose.image.yml up -d
+# Pin a version with RIVET_MESH_IMAGE_TAG (for example 0.1.0). ":latest" exists only once a plain vX.Y.Z release has been published;
+# until then use the pre-release tag, for example RIVET_MESH_IMAGE_TAG=0.1.0-rc.1.
+# Keep this file in step with docker-compose.yml (everything except build/image): CI runs server/test/compose-drift.py and fails on a difference.
+services:
+  mesh:
+    image: ghcr.io/thetractorhacker/rivet-mesh-server:${RIVET_MESH_IMAGE_TAG:-latest}
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - mesh-data:/data
+    ports:
+      # Bound to localhost: the reverse proxy on this host forwards 443 -> 4430. Change the left side only if the proxy is on another machine
+      # (and then firewall the port to that proxy).
+      - "127.0.0.1:4430:4430"
+      # Optional provisioner API (see README, "Provisioner API"). Nothing listens on it unless RIVET_PROVISIONER_SECRET is set in .env.
+      # Same rule as above: bound to localhost, your TLS proxy forwards to it.
+      - "127.0.0.1:4440:4440"
+    environment:
+      # Inside the container the provisioner must listen on all interfaces for the published port to work; the host-side mapping above keeps it on localhost.
+      # Callers arrive from the Docker bridge, so the default allow list is the private Docker ranges; narrow it in .env (RIVET_PROVISIONER_ALLOW) once you know your proxy's address.
+      RIVET_PROVISIONER_BIND: ${RIVET_PROVISIONER_BIND:-0.0.0.0}
+      RIVET_PROVISIONER_ALLOW: ${RIVET_PROVISIONER_ALLOW:-172.16.0.0/12,127.0.0.1}
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+volumes:
+  mesh-data:

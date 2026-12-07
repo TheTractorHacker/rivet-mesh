@@ -6,6 +6,7 @@ import { OriginStore, Prompter, originPromptText, meshPromptText, certPromptText
 import { redeem, RedeemError, RedeemResult, ClientInfo, sanitiseText } from './redeem';
 import { Reporter, ReportType, ReportExtra } from './report';
 import { Transport } from './http';
+import { Capabilities, EffectiveCapabilities, effectiveCapabilities } from './capabilities';
 import { MeshClient, MeshError, SESSION_EXPIRED } from '../mesh';
 import type { BrowserWindow } from 'electron';
 
@@ -31,7 +32,7 @@ export interface LaunchDeps {
   probeCert(server: string): Promise<{ authorized: boolean; hash: string }>;
   createClient(server: string, pin: string | undefined, domain: string): MeshClient;
   /** Open the window for this kind, bound to this session's own client. */
-  openSession(kind: RedeemResult['kind'], node: string, device: { name: string; os: string }, client: MeshClient): OpenResult;
+  openSession(kind: RedeemResult['kind'], node: string, device: { name: string; os: string }, client: MeshClient, caps: EffectiveCapabilities): OpenResult;
   showNotice(win: BrowserWindow): void;
   /** Resolves when background work for this session (e.g. file transfers still running after the window closed) has finished. */
   drain?(client: MeshClient, node: string): Promise<void>;
@@ -43,7 +44,7 @@ export interface LaunchDeps {
   maxLinksPerMinute?: number;
 }
 
-export interface LaunchSession { client: MeshClient; reporter: Reporter; kind: string; node: string; os: string; window?: BrowserWindow; ended: boolean }
+export interface LaunchSession { client: MeshClient; reporter: Reporter; kind: string; node: string; os: string; window?: BrowserWindow; ended: boolean; /** from the redeem response (optional field); read ONLY through capabilities.ts */ caps?: Capabilities }
 
 export function redeemErrorText(e: RedeemError, host: string): string {
   switch (e.code) {
@@ -54,6 +55,7 @@ export function redeemErrorText(e: RedeemError, host: string): string {
     case 'tls_required': return 'Rivet did not accept the connection as secure (HTTPS). This is a Rivet server setting; tell your administrator.';
     case 'unavailable': return 'Rivet could not reach the Mesh server for this session. The link is now used up; launch again from Rivet, and tell your administrator if it keeps happening.';
     case 'network': case 'timeout': return `Could not reach Rivet at ${host}. Check your connection and launch again.`;
+    case 'invalid_description': return 'Rivet sent an invalid session description; ask your administrator to update Rivet.';
     default: return 'Rivet could not start this session. Launch again from Rivet.';
   }
 }
@@ -160,7 +162,7 @@ export class LaunchManager {
     // 5. redeem
     d.status('Starting session...', 'info');
     const r = await redeem(p.origin, p.code, d.clientInfo, d.transport, { allowDevLocalhost: d.allowDevLocalhost });
-    if (!r.ok) { d.log(`launch: redeem failed (${r.code})`); return this.fail(redeemErrorText(r, originHost)); }
+    if (!r.ok) { d.log(`launch: redeem failed (${r.code}${r.field ? `, field ${r.field}` : ''})`); return this.fail(redeemErrorText(r, originHost)); }
     const v = r.value;
     const deadline = r.receivedAt + v.expiresIn * 1000;
     d.log(`launch: redeemed kind=${v.kind}`);
@@ -200,9 +202,9 @@ export class LaunchManager {
     if (!dev) { client.close(); return this.fail('This device is not visible to your Mesh account. Ask your administrator.'); }
     if (!dev.online) { client.close(); return this.fail(`${sanitiseName(dev.name)} is offline.`); }
     const reporter = new Reporter({ url: v.report.url, token: v.report.token, sessionId: v.sessionId, kind: v.kind, node: v.node, paths: v.report.paths, transport: d.transport, log: d.log });
-    const s: LaunchSession = { client, reporter, kind: v.kind, node: v.node, os: dev.os, ended: false };
+    const s: LaunchSession = { client, reporter, kind: v.kind, node: v.node, os: dev.os, ended: false, caps: v.capabilities };
     this.sessions.add(s); this.byClient.set(client, s);
-    const o = d.openSession(v.kind, v.node, { name: dev.name, os: dev.os }, client);
+    const o = d.openSession(v.kind, v.node, { name: dev.name, os: dev.os }, client, effectiveCapabilities(v.kind, v.capabilities));
     if (!o.ok || !o.window) { this.sessions.delete(s); client.close(); await reporter.end(); return this.fail(o.error || 'Could not open the session window.'); }
     s.window = o.window;
     if (v.notice === 'notify') d.showNotice(o.window);

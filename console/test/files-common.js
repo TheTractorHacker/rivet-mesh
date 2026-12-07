@@ -5,7 +5,8 @@ const { MeshClient, probeCert } = require(path.join(dist, 'mesh.js'));
 const { FilesSession } = require(path.join(dist, 'files', 'session.js'));
 const { TransferQueue } = require(path.join(dist, 'files', 'queue.js'));
 const S = 'https://localhost:4431';
-const SCRATCH = process.env.FILES_TEST_DIR || '/tmp/claude-1000/-home-sysadmin/4d4528d1-2172-40d4-9191-8c23f0226720/scratchpad';
+const SCRATCH = process.env.FILES_TEST_DIR || path.join(require('os').tmpdir(), 'rivet-console-test');
+try { fs.mkdirSync(SCRATCH, { recursive: true }); } catch { /* created on demand */ }
 
 async function setup() {
   const p = await probeCert(S);

@@ -7,13 +7,15 @@
   "scripts": {
     "render-config": "node scripts/render-config.js",
     "start": "node scripts/start.js",
-    "test": "node test/render-config.test.js"
+    "test": "node test/render-config.test.js && node test/provisioner-config.test.js && node test/provisioner-security.test.js && node test/provisioner-api.test.js && node test/provisioner-mesh.test.js && node test/provisioner-bootstrap.test.js",
+    "test:integration": "node test/integration.js && node test/provisioner-integration.js && node test/provisioner-integration.js selfsigned"
   },
   "engines": {
     "node": ">=20"
   },
   "dependencies": {
-    "meshcentral": "https://github.com/Ylianst/MeshCentral/archive/36730aae983e54d012140b3ee262e5a14a8580db.tar.gz"
+    "meshcentral": "https://github.com/Ylianst/MeshCentral/archive/36730aae983e54d012140b3ee262e5a14a8580db.tar.gz",
+    "ws": "8.21.1"
   },
   "overrides": {
     "qs": "6.17.1",

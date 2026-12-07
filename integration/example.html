@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rivet Console launch example</title>
+  <!-- Strict CSP: no inline script, no inline style. The snippet needs neither. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self'; style-src 'self'; base-uri 'none'; form-action 'self'">
+  <script src="rivet-console-launch.js"></script>
+  <script src="example.js" defer></script>
+</head>
+<body>
+  <h1>Device: Front desk PC</h1>
+  <button id="connect" type="button">Connect</button>
+  <p id="status" role="status"></p>
+</body>
+</html>

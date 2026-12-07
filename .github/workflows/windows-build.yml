@@ -6,6 +6,11 @@ on:
     tags: ['v*']
   pull_request:          # never pull_request_target
   workflow_dispatch:
+    inputs:
+      overwrite_image_tag:
+        description: "Only on a v* tag ref: allow image-push to overwrite an already published :<version> image tag (default: refuse)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -171,6 +176,9 @@ jobs:
         run: npm test
       - name: Integration test against the pinned MeshCentral
         run: node test/integration.js
+      # docker-compose.image.yml must behave like docker-compose.yml (hardening, ports, environment): fails on drift.
+      - name: Compose files do not drift
+        run: python3 test/compose-drift.py
       - name: Package the server bundle
         if: startsWith(github.ref, 'refs/tags/v')
         working-directory: .
@@ -187,12 +195,185 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # Container image of the server distribution. Plain docker commands on the runner (docker is preinstalled): no third-party action
+  # means nothing more to pin or trust. Runs for every trigger as a BUILD + SMOKE TEST only: read-only token, no secrets, nothing is
+  # pushed. On a v* tag the tested image is saved as an artifact and handed to image-push below, which is the only job that can write
+  # packages. amd64 only: arm64 is not enabled because the pinned MeshCentral install on arm64 has not been proven.
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the image
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$IS_TAG" = "true" ]; then
+            ver="${REF_NAME#v}"
+            # The version becomes an image tag and a label: accept only plain semver (optionally with a pre-release part).
+            printf '%s' "$ver" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$' || { echo "::error::tag is not vMAJOR.MINOR.PATCH[-prerelease]"; exit 1; }
+          else
+            ver="0.0.0-dev"
+          fi
+          # The base image is pinned by digest in the Dockerfile, so no --pull. The Dockerfile sets title, description, licenses and
+          # (from VERSION) the version label; the build adds the revision and the actual repository (a fork gets its own source link).
+          docker build --platform linux/amd64 -f server/Dockerfile \
+            --build-arg "VERSION=${ver}" \
+            --label "org.opencontainers.image.source=https://github.com/${REPO}" \
+            --label "org.opencontainers.image.revision=${SHA}" \
+            -t rivet-mesh-server:ci server
+          echo "VERSION=${ver}" >> "$GITHUB_ENV"
+
+      # Everything below runs the image exactly as the compose file does: read-only root, tmpfs /tmp and /data, no capabilities.
+      # The login key is random and exists only in this job. It is passed by name (-e NAME), never on a command line.
+      - name: Smoke test
+        run: |
+          set -euo pipefail
+          img=rivet-mesh-server:ci
+          name="rivet-smoke-${GITHUB_RUN_ID}"
+          trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+          fail() { echo "::error::$1"; docker logs "$name" 2>&1 | tail -n 40 || true; exit 1; }
+
+          # Metadata: version label matches, runs as a non-root user, has a HEALTHCHECK.
+          [ "$(docker inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$img")" = "$VERSION" ] || fail "version label mismatch"
+          [ "$(docker inspect -f '{{index .Config.Labels "org.opencontainers.image.licenses"}}' "$img")" = "GPL-3.0-only" ] || fail "license label missing"
+          [ "$(docker inspect -f '{{.Config.User}}' "$img")" = "node" ] || fail "image does not run as the node user"
+          [ "$(docker inspect -f '{{len .Config.Healthcheck.Test}}' "$img")" -gt 0 ] || fail "image has no HEALTHCHECK"
+
+          # An invalid configuration must make the container refuse to start (exit code 2, a clear message, no server).
+          set +e
+          out="$(docker run --rm --name "${name}-bad" --read-only --tmpfs /tmp --tmpfs /data:rw,uid=1000,gid=1000,mode=0700 --cap-drop ALL --security-opt no-new-privileges:true \
+            -e RIVET_MESH_HOSTNAME=mesh.example.com -e RIVET_MESH_LOGIN_KEY=too-short -e RIVET_MESH_MODE=selfsigned "$img" 2>&1)"
+          rc=$?
+          set -e
+          [ "$rc" -eq 2 ] || { echo "$out"; fail "invalid configuration exited with $rc, expected 2"; }
+          printf '%s' "$out" | grep -q 'config error' || { echo "$out"; fail "no config error message"; }
+          # Proxy mode without a trusted proxy must also be refused (fail closed).
+          key="$(openssl rand -hex 80)"; export RIVET_MESH_LOGIN_KEY="$key"
+          set +e
+          docker run --rm --read-only --tmpfs /tmp --tmpfs /data:rw,uid=1000,gid=1000,mode=0700 --cap-drop ALL --security-opt no-new-privileges:true \
+            -e RIVET_MESH_HOSTNAME=mesh.example.com -e RIVET_MESH_LOGIN_KEY -e RIVET_MESH_MODE=proxy "$img" >/dev/null 2>&1
+          rc=$?
+          set -e
+          [ "$rc" -eq 2 ] || fail "proxy mode without a trusted proxy exited with $rc, expected 2"
+
+          # A valid minimal configuration starts, with a read-only root filesystem and a tmpfs data volume, and becomes healthy.
+          docker run -d --name "$name" --read-only --tmpfs /tmp --tmpfs /data:rw,uid=1000,gid=1000,mode=0700 --cap-drop ALL --security-opt no-new-privileges:true \
+            -e RIVET_MESH_HOSTNAME=mesh.example.com -e RIVET_MESH_LOGIN_KEY -e RIVET_MESH_MODE=selfsigned "$img" >/dev/null
+          [ "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$name")" = "true" ] || fail "root filesystem is not read-only"
+          # Strict probe: HTTP 200 from /health.ashx (the image's own healthcheck.js accepts anything below 500, so it is not enough here).
+          probe='const l=require(process.env.RIVET_MESH_MODE==="proxy"?"http":"https");l.get({host:"127.0.0.1",port:4430,path:"/health.ashx",timeout:4000,rejectUnauthorized:false},r=>{r.resume();process.exit(r.statusCode===200?0:1)}).on("error",()=>process.exit(1)).on("timeout",()=>process.exit(1))'
+          healthy=no
+          for _ in $(seq 1 60); do
+            [ "$(docker inspect -f '{{.State.Running}}' "$name")" = "true" ] || fail "container stopped before becoming healthy"
+            if docker exec "$name" node -e "$probe"; then healthy=yes; break; fi
+            sleep 3
+          done
+          [ "$healthy" = "yes" ] || fail "no HTTP 200 from /health.ashx within 180 s"
+          # The image's own HEALTHCHECK command must pass too.
+          docker exec "$name" node scripts/healthcheck.js || fail "image healthcheck command fails"
+          [ "$(docker exec "$name" id -u)" != "0" ] || fail "container runs as root"
+          # Read-only root: a root-owned path AND a path owned by the container user must both refuse writes.
+          [ "$(docker exec "$name" stat -c %U /home/node)" = "node" ] || fail "test assumption broken: /home/node is not owned by node"
+          if docker exec "$name" touch /opt/rivet-mesh/write-probe 2>/dev/null; then fail "install directory (root-owned) is writable"; fi
+          if docker exec "$name" touch /home/node/write-probe 2>/dev/null; then fail "home directory (owned by the container user) is writable"; fi
+          # The tmpfs data dir and /tmp must be writable by the node user.
+          docker exec "$name" sh -c 'touch /data/write-probe && rm /data/write-probe' || fail "/data is not writable by the node user"
+          docker exec "$name" sh -c 'touch /tmp/write-probe && rm /tmp/write-probe' || fail "/tmp is not writable by the node user"
+          # RIVET_PROVISIONER_SECRET is not set here, so nothing may listen on 4440.
+          docker exec "$name" node -e 'const s=require("net").connect(4440,"127.0.0.1");s.on("connect",()=>process.exit(1));s.on("error",()=>process.exit(0));setTimeout(()=>process.exit(1),3000)' || fail "something listens on 4440 although RIVET_PROVISIONER_SECRET is unset"
+          [ "$(docker inspect -f '{{.State.Running}}' "$name")" = "true" ] || fail "container died after the health check"
+          echo "smoke test passed"
+
+      - name: Save the tested image (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          docker save rivet-mesh-server:ci | gzip -1 > out/rivet-mesh-server-image.tar.gz
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: rivet-mesh-server-image
+          path: out/rivet-mesh-server-image.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  # Pushes the exact image the smoke test passed, to ghcr.io. Tags v* only, never pull_request. The ONLY job with packages: write. It does
+  # not check out the repository and runs no repository code: it loads the saved image, tags it, and pushes. The token is given to one step.
+  # :latest only for a plain vX.Y.Z (a tag containing '-' is a pre-release), the same rule as the release job.
+  # A published :<version> is never overwritten silently: the job fails if that tag already exists on ghcr, unless a manual
+  # workflow_dispatch run on the tag sets overwrite_image_tag. :latest is a moving tag by design.
+  image-push:
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && startsWith(github.ref, 'refs/tags/v')
+    needs: image
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rivet-mesh-server-image
+          path: dist
+
+      - name: Load, check and push
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+          TAG: ${{ github.ref_name }}
+          OWNER: ${{ github.repository_owner }}
+          OVERWRITE: ${{ inputs.overwrite_image_tag }}
+        run: |
+          set -euo pipefail
+          ver="${TAG#v}"
+          printf '%s' "$ver" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$' || { echo "::error::tag is not vMAJOR.MINOR.PATCH[-prerelease]"; exit 1; }
+          repo="ghcr.io/${OWNER,,}/rivet-mesh-server"      # registry names must be lower case
+          gunzip -c dist/rivet-mesh-server-image.tar.gz | docker load
+          [ "$(docker inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' rivet-mesh-server:ci)" = "$ver" ] || { echo "::error::image version label does not match the tag"; exit 1; }
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+          # Never overwrite a published version silently. Only a clear "not found" answer lets the push go ahead; any other failure
+          # (network, auth) stops the job rather than risk overwriting.
+          if existing="$(docker manifest inspect "${repo}:${ver}" 2>&1)"; then
+            if [ "$OVERWRITE" = "true" ]; then
+              echo "::warning::${repo}:${ver} already exists and is being overwritten (overwrite_image_tag was set)"
+            else
+              echo "::error::${repo}:${ver} is already published; refusing to overwrite it. Cut a new version, or re-run manually (workflow_dispatch on this tag) with overwrite_image_tag set."
+              exit 1
+            fi
+          elif printf '%s' "$existing" | grep -Eqi 'no such manifest|manifest unknown|name unknown|not found'; then
+            echo "${repo}:${ver} does not exist yet"
+          else
+            echo "$existing" | tail -n 5
+            echo "::error::could not tell whether ${repo}:${ver} exists; not pushing"
+            exit 1
+          fi
+          docker tag rivet-mesh-server:ci "${repo}:${ver}"
+          docker push "${repo}:${ver}"
+          case "$TAG" in
+            *-*) echo "pre-release: not tagging latest" ;;
+            *) docker tag rivet-mesh-server:ci "${repo}:latest"; docker push "${repo}:latest" ;;
+          esac
+          docker inspect -f '{{index .RepoDigests 0}}' "${repo}:${ver}"
+          docker logout ghcr.io
+
   # Publishes a GitHub Release for tags v*. The ONLY job with write access, and it never runs repository code: it downloads the
   # already-built artifact, names it, hashes it and uploads it. A tag containing '-' (v0.1.0-rc.1) is a pre-release; a plain
   # tag (v0.1.0) is a normal release and becomes "latest", which is what the stable download link points at.
   release:
-    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.unsigned.result == 'success' && needs.server.result == 'success' && (needs.signed.result == 'success' || needs.signed.result == 'skipped')
-    needs: [unsigned, signed, server]
+    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.unsigned.result == 'success' && needs.server.result == 'success' && needs.image-push.result == 'success' && (needs.signed.result == 'success' || needs.signed.result == 'skipped')
+    needs: [unsigned, signed, server, image-push]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -217,6 +398,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
           SIGNED: ${{ steps.pick.outputs.signed }}
+          OWNER: ${{ github.repository_owner }}
         run: |
           set -euo pipefail
           cd dist
@@ -242,6 +424,8 @@ jobs:
             fi
             echo
             echo "Assets: the Windows console installer (per user, no administrator rights), and rivet-mesh-server-${ver}.tar.gz (the Rivet-branded MeshCentral server distribution: container, configuration and setup scripts; see server/README.md)."
+            echo
+            echo "Server container image (published by this run, amd64): \`docker pull ghcr.io/${OWNER,,}/rivet-mesh-server:${ver}\`. See server/README.md, Install from the published image."
             echo
             echo "SHA-256: see SHA256SUMS.txt"
           } > notes.md

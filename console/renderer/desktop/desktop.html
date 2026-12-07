@@ -6,7 +6,7 @@
 </head><body>
 <header id="bar">
   <button id="bCad" title="Send Ctrl+Alt+Del">Ctrl+Alt+Del</button>
-  <div class="menu"><button id="bClip" aria-haspopup="true">Clipboard</button>
+  <div class="menu" id="mClip"><button id="bClip" aria-haspopup="true">Clipboard</button>
     <div class="pop" id="pClip" hidden>
       <button id="bClipSend">Send clipboard to device</button>
       <button id="bClipGet">Get clipboard from device</button>
@@ -32,7 +32,8 @@
 </header>
 <main id="stage"><canvas id="cv" tabindex="0" width="1" height="1"></canvas>
   <div id="overlay"><div id="ovText">Connecting...</div><button id="bRetry" hidden>Reconnect</button></div>
-  <div id="drop" hidden>Drop files to send them to the device</div>
+  <div id="drop" hidden><span id="dropText">Drop files to send them to the device</span></div>
+  <div id="xfer" hidden role="status" aria-live="polite"><div id="xferHead"><b id="xferTitle">File transfer</b><button id="xferCancel" title="Cancel the transfers that are still running">Cancel</button><button id="xferClose" title="Hide this list">Hide</button></div><div id="xferRows"></div></div>
   <div id="toast" hidden></div>
 </main>
 <script src="desktop.js"></script>

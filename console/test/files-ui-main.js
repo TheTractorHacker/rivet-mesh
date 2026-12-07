@@ -4,7 +4,8 @@ const path = require('path'), fs = require('fs'), crypto = require('crypto');
 const dist = path.join(__dirname, '..', 'dist');
 const { MeshClient, probeCert } = require(path.join(dist, 'mesh.js'));
 const { registerFilesIpc, openFileManager, uploadToDevice } = require(path.join(dist, 'files', 'host.js'));
-const SCRATCH = process.env.FILES_TEST_DIR || '/tmp/claude-1000/-home-sysadmin/4d4528d1-2172-40d4-9191-8c23f0226720/scratchpad';
+const SCRATCH = process.env.FILES_TEST_DIR || path.join(require('os').tmpdir(), 'rivet-console-test');
+try { fs.mkdirSync(SCRATCH, { recursive: true }); } catch { /* created on demand */ }
 let fails = 0;
 const check = (n, ok, d = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${n}${d ? '  -- ' + d : ''}`); if (!ok) fails++; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

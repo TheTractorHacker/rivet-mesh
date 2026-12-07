@@ -30,6 +30,7 @@ contextBridge.exposeInMainWorld('desktopApi', {
   typeText: (s: string) => ipcRenderer.send('desktop:typeText', s),
   setSettings: (s: { type?: number; quality: number; scalePct: number; timer: number }) => ipcRenderer.send('desktop:settings', s),
   setFullscreen: (on: boolean) => ipcRenderer.send('desktop:fullscreen', on),
+  cancelTransfers: () => ipcRenderer.send('desktop:xfer:cancel', 'all'),
   clipAuto: (on: boolean) => ipcRenderer.send('desktop:clip:auto', on),
   clipSend: () => ipcRenderer.invoke('desktop:clip:send'),
   clipGet: () => ipcRenderer.invoke('desktop:clip:get'),

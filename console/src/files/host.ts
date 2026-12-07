@@ -22,6 +22,9 @@ export function setFilesAudit(fn: ((client: MeshClient, ev: FileAuditEvent) => v
 const emitAudit = (client: MeshClient, ev: FileAuditEvent) => { try { audit?.(client, ev); } catch { /* auditing never breaks file operations */ } };
 
 const queues = new WeakMap<MeshClient, Map<string, TransferQueue>>();
+const allQueues = new Set<TransferQueue>();
+/** True while any transfer in any queue is queued or running (the app must not quit then). */
+export function anyTransferActive(): boolean { for (const q of allQueues) { if ((q as any).disposed) allQueues.delete(q); else if (q.active > 0) return true; } return false; }
 const ctxs = new Map<number, Ctx>(); // webContents.id -> window context
 let registered = false;
 
@@ -30,7 +33,7 @@ export function getTransferQueue(client: MeshClient, nodeid: string): TransferQu
   let m = queues.get(client); if (!m) { m = new Map(); queues.set(client, m); client.on('closed', () => { for (const q of m!.values()) q.dispose(); m!.clear(); }); }
   let q = m.get(nodeid);
   if (!q || (q as any).disposed) {
-    q = new TransferQueue({ openSession: () => FilesSession.open(client, nodeid), concurrency: 2 }); m.set(nodeid, q);
+    q = new TransferQueue({ openSession: () => FilesSession.open(client, nodeid), concurrency: 2 }); m.set(nodeid, q); allQueues.add(q);
     const reported = new Set<string>();
     q.on('update', (j: Job) => {
       const result = j.state === 'done' ? 'ok' : j.state === 'failed' ? 'error' : j.state === 'cancelled' ? 'cancelled' : null;
@@ -43,8 +46,11 @@ export function getTransferQueue(client: MeshClient, nodeid: string): TransferQu
 }
 
 /** For the desktop window's 'desktop:drop': recursive upload of dropped files/folders. Resolves once everything is queued. */
-export function uploadToDevice(client: MeshClient, nodeid: string, localPaths: string[], remoteDir: string, conflict: Conflict = 'rename'): Promise<BatchHandle> {
-  return getTransferQueue(client, nodeid).uploadPaths(localPaths.map((p) => lfs.normLocal(p)), remoteDir, { conflict });
+export async function uploadToDevice(client: MeshClient, nodeid: string, localPaths: string[], remoteDir: string, conflict: Conflict = 'rename', o: { createDir?: boolean } = {}): Promise<BatchHandle> {
+  const q = getTransferQueue(client, nodeid);
+  // Drop target folders such as /tmp/rivet-transfers may not exist yet; creating an existing one is harmless (any real problem shows up in the upload itself).
+  if (o.createDir) { try { await (await q.getControl()).mkdir(remoteDir); } catch { /* exists, or uploadPaths reports why not */ } }
+  return q.uploadPaths(localPaths.map((p) => lfs.normLocal(p)), remoteDir, { conflict });
 }
 
 const ok = <T extends object>(v?: T) => ({ ok: true as const, ...(v || {}) });

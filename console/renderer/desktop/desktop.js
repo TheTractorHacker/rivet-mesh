@@ -63,6 +63,7 @@ function layout() {
   cv.style.width = Math.max(1, Math.floor(remoteW * k)) + 'px'; cv.style.height = Math.max(1, Math.floor(remoteH * k)) + 'px';
 }
 window.addEventListener('resize', layout);
+new ResizeObserver(() => layout()).observe($('stage')); // the stage also changes size without a window resize (notify banner shown or dismissed)
 
 // ---- events from main -----------------------------------------------------------------------------------------
 api.onEvent((ev) => {
@@ -71,7 +72,7 @@ api.onEvent((ev) => {
       state = ev.state; setTitle();
       if (ev.state === 'connected') overlay(remoteW ? '' : 'Waiting for the first frame...');
       else if (ev.state === 'waiting') overlay('Waiting for the user at the device to accept the connection...');
-      else if (ev.state === 'closed') overlay('Disconnected' + (ev.detail ? ': ' + ev.detail : ''), true);
+      else if (ev.state === 'closed') overlay('Disconnected' + (ev.detail ? ': ' + ev.detail : ''), !/launch again from Rivet/i.test(ev.detail || '')); // an expired launch session cannot be revived here
       else overlay('Connecting...');
       break;
     case 'screen': resetCanvas(ev.w, ev.h); overlay(''); cv.focus(); break;
@@ -87,7 +88,9 @@ api.onEvent((ev) => {
     case 'inputlock': $('bLock').setAttribute('aria-pressed', String(!!ev.locked)); break;
     case 'viewonly': setViewOnly(ev.on, ev.forced); break;
     case 'fullscreen': $('bFull').setAttribute('aria-pressed', String(ev.on)); break;
-    case 'dropped': toast(`${ev.count} file${ev.count === 1 ? '' : 's'} dropped; handing off to file transfer`); $('drop').hidden = true; break;
+    case 'dropped': toast(`Sending ${ev.count} dropped item${ev.count === 1 ? '' : 's'} to the device...`); $('drop').hidden = true; $('xfer').hidden = false; break;
+    case 'dropfail': toast(ev.text || 'Could not send the files.', true); status(ev.text || 'Could not send the files.', true); $('drop').hidden = true; break;
+    case 'xfer': xferUpdate(ev.job); break;
     case 'clip':
       if (ev.ok) toast(ev.dir === 'send' ? `Clipboard sent (${ev.chars} characters)` : `Clipboard received (${ev.chars} characters)`);
       else { toast(ev.error || 'Clipboard sync failed', true); status(ev.error || 'Clipboard sync failed', true); }
@@ -175,6 +178,37 @@ for (const [label, code, key] of KEYS) {
   $('keys').appendChild(b);
 }
 
+// ---- file transfer list (progress and Cancel for dropped files) ---------------------------------------------------
+const fmt = (n) => (n >= 1073741824 ? (n / 1073741824).toFixed(1) + ' GB' : n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n >= 1024 ? Math.round(n / 1024) + ' KB' : n + ' B');
+const xjobs = new Map();
+function xferUpdate(j) {
+  if (!j || typeof j.id !== 'number') return;
+  xjobs.set(j.id, j); $('xfer').hidden = false;
+  let row = document.getElementById('xr' + j.id);
+  if (!row) { row = document.createElement('div'); row.id = 'xr' + j.id; row.innerHTML = '<span class="n"></span><span class="s"></span><progress max="1" value="0"></progress>'; $('xferRows').appendChild(row); }
+  row.className = 'xr ' + j.state;
+  row.children[0].textContent = j.name; row.children[0].title = j.name;
+  const pct = j.size > 0 ? Math.min(1, j.transferred / j.size) : (j.state === 'done' ? 1 : 0);
+  row.children[1].textContent = j.state === 'running' ? `${Math.round(pct * 100)}% of ${fmt(j.size)}` : j.state === 'queued' ? 'waiting' : j.state === 'done' ? `sent (${fmt(j.size)})` : j.state === 'cancelled' ? 'cancelled' : j.state === 'skipped' ? 'skipped' : (j.error || 'failed');
+  row.children[1].title = row.children[1].textContent;
+  row.children[2].value = pct; row.children[2].hidden = !(j.state === 'running' || j.state === 'queued');
+  const all = [...xjobs.values()], live = all.filter((x) => x.state === 'running' || x.state === 'queued').length;
+  $('xferTitle').textContent = live ? `Sending files (${live} left)` : `File transfer finished (${all.filter((x) => x.state === 'done').length} of ${all.length} sent)`;
+  $('xferCancel').disabled = !live;
+}
+$('xferCancel').onclick = () => api.cancelTransfers();
+$('xferClose').onclick = () => { $('xfer').hidden = true; cv.focus(); };
+
+// ---- what this session may do (set from main; launch sessions can be narrower than direct mode) ------------------------------------
+let filesAllowed = true;
+function applyCaps(caps) {
+  if (!caps) return;
+  $('mClip').hidden = !caps.clipboard;
+  filesAllowed = !!caps.files;
+  $('drop').classList.toggle('off', !filesAllowed);
+  $('dropText').textContent = filesAllowed ? 'Drop files to send them to the device' : 'File transfer is not enabled for this session';
+}
+
 // ---- drag and drop visuals (the preload owns the actual drop and path extraction) ------------------------------
 let dragDepth = 0;
 window.addEventListener('dragenter', (e) => { if (e.dataTransfer && e.dataTransfer.types.includes('Files')) { dragDepth++; $('drop').hidden = false; } });
@@ -182,5 +216,5 @@ window.addEventListener('dragleave', () => { dragDepth = Math.max(0, dragDepth -
 window.addEventListener('drop', () => { dragDepth = 0; $('drop').hidden = true; });
 
 api.ready().then((info) => {
-  if (!info) return; name = String(info.name || 'Device'); setTitle(); setViewOnly(!!info.viewOnly, !!info.forced);
+  if (!info) return; name = String(info.name || 'Device'); setTitle(); applyCaps(info.caps); setViewOnly(!!info.viewOnly, !!info.forced);
 });

@@ -1,8 +1,13 @@
-import { BrowserWindow, IpcMain, IpcMainEvent, IpcMainInvokeEvent, clipboard } from 'electron';
+import { BrowserWindow, IpcMain, IpcMainEvent, IpcMainInvokeEvent, clipboard, dialog } from 'electron';
 import * as path from 'path';
 import { MeshClient } from '../mesh';
 import { DesktopSession, DesktopSettings, desktopRights } from './session';
 import { RemoteClipboard, CLIP_MAX_CHARS } from './clipboard';
+import type { DropOutcome } from '../launch/drop';
+import { FILES_DISABLED_MESSAGE, CLIPBOARD_DISABLED_MESSAGE } from '../launch/capabilities';
+
+/** What this window may offer. Decided by the caller (launch sessions: src/launch/capabilities.ts); direct mode passes nothing = both on. */
+export interface WindowCaps { clipboard: boolean; files: boolean }
 
 /**
  * Remote desktop windows. One BrowserWindow + one DesktopSession per open desktop.
@@ -14,12 +19,18 @@ import { RemoteClipboard, CLIP_MAX_CHARS } from './clipboard';
 export interface DesktopHost {
   getClient(): MeshClient | null;
   /** Called when files are dropped on a desktop window. The desktop module does not transfer anything itself. */
-  onDrop?(info: { nodeid: string; name: string; paths: string[]; window: BrowserWindow; client: MeshClient | null }): void;
+  onDrop?(info: { nodeid: string; name: string; paths: string[]; window: BrowserWindow; client: MeshClient | null }): void | Promise<DropOutcome | void>;
   /** Called when the technician switches automatic clipboard sync on or off in a desktop window (never carries clipboard text). */
+  /** A window with a running transfer is being closed: ask the technician. Default: a native message box (default button "Let it finish"). */
+  confirmClose?(win: BrowserWindow): Promise<'cancel' | 'finish'>;
   onClipSync?(info: { nodeid: string; client: MeshClient | null; on: boolean }): void;
 }
 
-interface Entry { win: BrowserWindow; client?: MeshClient; nodeid: string; name: string; rights?: number; session?: DesktopSession; clip?: RemoteClipboard; auto: boolean; lastClip: string; started: boolean; viewOnly: boolean }
+/** ONE listener per (window, queue) with the combined set of job ids that are not finished yet; it detaches itself when the set drains. */
+interface XferSub { queue: { on(ev: 'update', f: (j: any) => void): unknown; off(ev: 'update', f: (j: any) => void): unknown; cancel(id: number): void }; ids: Set<number>; fn: (j: any) => void }
+const XFER_DONE = ['done', 'failed', 'cancelled', 'skipped'];
+export const CLOSE_WITH_TRANSFER_MESSAGE = 'A file transfer is still running; the session ends when it finishes. Cancel it?';
+interface Entry { caps: WindowCaps; xfers: Map<object, XferSub>; pendingDrops: number; cancelRequested: boolean; closing: boolean; asking: boolean; win: BrowserWindow; client?: MeshClient; nodeid: string; name: string; rights?: number; session?: DesktopSession; clip?: RemoteClipboard; auto: boolean; lastClip: string; started: boolean; viewOnly: boolean }
 
 const MAX_TYPE = 4096;
 const num = (v: unknown, lo: number, hi: number, d: number) => (typeof v === 'number' && isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d);
@@ -52,6 +63,8 @@ export function registerDesktop(ipc: IpcMain, host: DesktopHost) {
     if (!b.armed) { b.armed = true; setImmediate(() => flushTiles(e)); }
   };
   const emit = (e: Entry, ev: Record<string, unknown>) => { flushTiles(e); send(e, ev); };
+  const hasTransfer = (e: Entry) => e.pendingDrops > 0 || [...e.xfers.values()].some((x) => x.ids.size > 0);
+  const cancelAll = (e: Entry) => { e.cancelRequested = true; for (const x of [...e.xfers.values()]) for (const i of [...x.ids]) x.queue.cancel(i); };
   const by = (ev: IpcMainEvent | IpcMainInvokeEvent) => entries.get(ev.sender.id);
 
   async function connect(e: Entry) {
@@ -94,10 +107,10 @@ export function registerDesktop(ipc: IpcMain, host: DesktopHost) {
     } else if (!quiet) emit(e, { t: 'clip', dir: 'get', ok: false, error: r.error });
   }
 
-  function open(nodeid: string, name: string, opts: { rights?: number; viewOnly?: boolean; client?: MeshClient } = {}): { ok: boolean; error?: string } {
+  function open(nodeid: string, name: string, opts: { rights?: number; viewOnly?: boolean; client?: MeshClient; caps?: WindowCaps } = {}): { ok: boolean; error?: string } {
     const r = openWindow(nodeid, name, opts); return r.ok ? { ok: true } : { ok: false, error: r.error };
   }
-  function openWindow(nodeid: string, name: string, opts: { rights?: number; viewOnly?: boolean; client?: MeshClient } = {}): { ok: boolean; error?: string; window?: BrowserWindow } {
+  function openWindow(nodeid: string, name: string, opts: { rights?: number; viewOnly?: boolean; client?: MeshClient; caps?: WindowCaps } = {}): { ok: boolean; error?: string; window?: BrowserWindow } {
     if (typeof nodeid !== 'string' || !nodeid.startsWith('node/')) return { ok: false, error: 'Invalid device id' };
     const r = desktopRights(opts.rights);
     if (!r.allowed) return { ok: false, error: 'You do not have remote desktop rights on this device.' };
@@ -113,13 +126,25 @@ export function registerDesktop(ipc: IpcMain, host: DesktopHost) {
     // HTML collapses the double space of the required title format, so the window title is set here.
     win.on('page-title-updated', (ev, t) => { ev.preventDefault(); win.setTitle(t.replace(/ Connected fps:/, ' Connected  fps:')); });
     const id = win.webContents.id;
-    const e: Entry = { win, client: opts.client, nodeid, name: String(name), rights: opts.rights, auto: false, lastClip: '', started: false, viewOnly: r.viewOnly || !!opts.viewOnly };
+    const e: Entry = { caps: { clipboard: opts.caps?.clipboard !== false, files: opts.caps?.files !== false }, xfers: new Map(), pendingDrops: 0, cancelRequested: false, closing: false, asking: false, win, client: opts.client, nodeid, name: String(name), rights: opts.rights, auto: false, lastClip: '', started: false, viewOnly: r.viewOnly || !!opts.viewOnly };
     entries.set(id, e);
-    win.on('focus', () => { if (e.auto && e.clip && e.session?.state === 'connected') sendLocalClip(e, true); });
-    win.on('blur', () => { if (e.auto && e.clip && e.session?.state === 'connected') getRemoteClip(e, true); });
+    win.on('focus', () => { if (e.auto && e.caps.clipboard && e.clip && e.session?.state === 'connected') sendLocalClip(e, true); });
+    win.on('blur', () => { if (e.auto && e.caps.clipboard && e.clip && e.session?.state === 'connected') getRemoteClip(e, true); });
     win.on('enter-full-screen', () => emit(e, { t: 'fullscreen', on: true }));
     win.on('leave-full-screen', () => emit(e, { t: 'fullscreen', on: false }));
-    win.on('closed', () => { batches.delete(e); e.session?.removeAllListeners(); e.session?.close(); entries.delete(id); });
+    // Closing with a transfer running is never silent: ask. Default (Enter / Esc / closing the box) is to let it finish.
+    win.on('close', (ev) => {
+      if (e.closing || !hasTransfer(e)) return;
+      ev.preventDefault();
+      if (e.asking) return; e.asking = true;
+      const ask = host.confirmClose ?? ((w: BrowserWindow) => dialog.showMessageBox(w, { type: 'question', title: 'File transfer running', message: CLOSE_WITH_TRANSFER_MESSAGE, buttons: ['Cancel transfer', 'Let it finish'], defaultId: 1, cancelId: 1, noLink: true }).then((r) => (r.response === 0 ? 'cancel' : 'finish') as 'cancel' | 'finish'));
+      Promise.resolve().then(() => ask(win)).catch(() => 'finish' as const).then((choice) => {
+        e.asking = false; if (win.isDestroyed()) return;
+        if (choice === 'cancel') cancelAll(e);
+        e.closing = true; win.close();
+      });
+    });
+    win.on('closed', () => { for (const x of e.xfers.values()) x.queue.off('update', x.fn); e.xfers.clear(); batches.delete(e); e.session?.removeAllListeners(); e.session?.close(); entries.delete(id); });
     win.loadFile(page);
     return { ok: true, window: win };
   }
@@ -129,7 +154,7 @@ export function registerDesktop(ipc: IpcMain, host: DesktopHost) {
   ipc.handle('desktop:ready', (ev) => {
     const e = by(ev); if (!e) return null;
     if (!e.started) { e.started = true; setTimeout(() => connect(e), 0); }
-    return { name: e.name, nodeid: e.nodeid, viewOnly: e.viewOnly, forced: desktopRights(e.rights).viewOnly, settings: e.session?.settings };
+    return { name: e.name, nodeid: e.nodeid, caps: e.caps, viewOnly: e.viewOnly, forced: desktopRights(e.rights).viewOnly, settings: e.session?.settings };
   });
   ipc.on('desktop:reconnect', (ev) => { const e = by(ev); if (e) connect(e); });
   ipc.on('desktop:mouse', (ev, m: any) => {
@@ -157,16 +182,45 @@ export function registerDesktop(ipc: IpcMain, host: DesktopHost) {
     e.session.refresh();
   });
   ipc.on('desktop:fullscreen', (ev, on: boolean) => by(ev)?.win.setFullScreen(!!on));
-  ipc.on('desktop:clip:auto', (ev, on: boolean) => { const e = by(ev); if (!e) return; const was = e.auto; e.auto = !!on; if (was !== e.auto) host.onClipSync?.({ nodeid: e.nodeid, client: e.client ?? host.getClient(), on: e.auto }); });
-  ipc.handle('desktop:clip:send', async (ev) => { const e = by(ev); if (e?.clip) await sendLocalClip(e, false); return true; });
-  ipc.handle('desktop:clip:get', async (ev) => { const e = by(ev); if (e?.clip) await getRemoteClip(e, false); return true; });
+  ipc.on('desktop:clip:auto', (ev, on: boolean) => { const e = by(ev); if (!e || !e.caps.clipboard) return; const was = e.auto; e.auto = !!on; if (was !== e.auto) host.onClipSync?.({ nodeid: e.nodeid, client: e.client ?? host.getClient(), on: e.auto }); });
+  ipc.handle('desktop:clip:send', async (ev) => { const e = by(ev); if (e && !e.caps.clipboard) { emit(e, { t: 'clip', dir: 'send', ok: false, error: CLIPBOARD_DISABLED_MESSAGE }); return false; } if (e?.clip) await sendLocalClip(e, false); return true; });
+  ipc.handle('desktop:clip:get', async (ev) => { const e = by(ev); if (e && !e.caps.clipboard) { emit(e, { t: 'clip', dir: 'get', ok: false, error: CLIPBOARD_DISABLED_MESSAGE }); return false; } if (e?.clip) await getRemoteClip(e, false); return true; });
   // Sent by the window preload on an OS file drop (paths from webUtils.getPathForFile). Forwarded to the lead's handler.
   ipc.on('desktop:drop', (ev, paths: unknown) => {
     const e = by(ev); if (!e || !Array.isArray(paths)) return;
     const clean = paths.filter((p): p is string => typeof p === 'string' && p.length > 0 && p.length < 4096 && path.isAbsolute(p)).slice(0, 1000);
     if (!clean.length) return;
+    // Never silent: a drop is either handed to the transfer queue (progress and Cancel appear in the window) or refused with a reason.
+    if (!e.caps.files) { emit(e, { t: 'dropfail', text: FILES_DISABLED_MESSAGE }); return; }
     emit(e, { t: 'dropped', count: clean.length });
-    host.onDrop?.({ nodeid: e.nodeid, name: e.name, paths: clean, window: e.win, client: e.client ?? host.getClient() });
+    e.pendingDrops++;
+    let r: void | DropOutcome | Promise<DropOutcome | void>;
+    try { r = host.onDrop?.({ nodeid: e.nodeid, name: e.name, paths: clean, window: e.win, client: e.client ?? host.getClient() }); } catch { r = { ok: false, message: 'Could not send the files.' }; }
+    Promise.resolve(r).then((o) => {
+      if (o?.ok && e.cancelRequested) { for (const i of o.ids) o.queue.cancel(i); return; } // "Cancel transfer" was chosen while this drop was still being queued (the window may be gone already)
+      if (!o || e.win.isDestroyed()) return;
+      if (!o.ok) { emit(e, { t: 'dropfail', text: o.message }); return; }
+      let sub = e.xfers.get(o.queue);
+      if (!sub) {
+        const mine: XferSub = { queue: o.queue, ids: new Set(), fn: () => {} };
+        mine.fn = (j: any) => {
+          if (!mine.ids.has(j?.id) || e.win.isDestroyed()) return;
+          emit(e, { t: 'xfer', job: { id: j.id, name: String(j.name ?? '').slice(0, 200), size: Number(j.size) || 0, transferred: Number(j.transferred) || 0, state: String(j.state), error: j.error ? String(j.error).slice(0, 300) : undefined } });
+          if (XFER_DONE.includes(String(j.state))) {
+            mine.ids.delete(j.id);
+            if (!mine.ids.size) { mine.queue.off('update', mine.fn); if (e.xfers.get(mine.queue) === mine) e.xfers.delete(mine.queue); }
+          }
+        };
+        e.xfers.set(o.queue, mine); o.queue.on('update', mine.fn); sub = mine;
+      }
+      for (const i of o.ids) sub.ids.add(i);
+      try { for (const j of o.queue.list?.() ?? []) sub.fn(j); } catch { /* snapshot is best effort */ } // jobs that moved on before we subscribed
+    }).catch(() => { if (!e.win.isDestroyed()) emit(e, { t: 'dropfail', text: 'Could not send the files.' }); })
+      .finally(() => { e.pendingDrops--; });
+  });
+  ipc.on('desktop:xfer:cancel', (ev, id: unknown) => {
+    const e = by(ev); if (!e) return;
+    for (const x of e.xfers.values()) for (const i of [...x.ids]) if (id === 'all' || id === i) x.queue.cancel(i);
   });
 
   return {

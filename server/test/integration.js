@@ -25,10 +25,14 @@ function cookie(userid) { const o = { u: userid, a: 3, time: Math.floor(Date.now
     const ca = spawnSync(process.execPath, [mesh, '--datapath', data, '--filespath', path.join(data, 'files'), '--createaccount', 'itadmin', '--pass', PASS, '--admin', '--domain', ''], { encoding: 'utf8', timeout: 90000 });
     ok('offline account creation works', ca.status === 0);
     // 2. start through the real entry point
+    // Diagnostics for a start-up failure: refuse a port that is already taken (a leftover process would answer in place of the new one), and never lose the log.
+    if (await listening(PORT)) throw new Error('port ' + PORT + ' is already in use by another process (a leftover run?); stop it and retry');
     server = spawn(process.execPath, [path.join(__dirname, '..', 'scripts', 'start.js')], { env, stdio: ['ignore', fs.openSync(path.join(data, 'server.log'), 'a'), fs.openSync(path.join(data, 'server.log'), 'a')] });
-    let up = false; for (let i = 0; i < 90 && !up; i++) { await sleep(1000); up = await listening(PORT); }
-    ok('server starts on the configured port', up);
-    if (!up) throw new Error('server did not start; see ' + path.join(data, 'server.log'));
+    // Readiness: up to 240 s (the first start generates certificates and a database, which is slow on a loaded machine); give up early if the process has exited.
+    let exited = null; server.on('exit', (code, sig) => { exited = 'exit ' + code + (sig ? ' ' + sig : ''); });
+    let up = false; for (let i = 0; i < 240 && !up && !exited; i++) { await sleep(1000); up = await listening(PORT); }
+    ok('server starts on the configured port', up, exited || '');
+    if (!up) { let tail = ''; try { tail = fs.readFileSync(path.join(data, 'server.log'), 'utf8').split('\n').slice(-25).join('\n'); } catch {} throw new Error('server did not start' + (exited ? ' (' + exited + ')' : ' within 240 s') + '; server.log tail:\n' + tail); }
     await sleep(3000);
     ok('Intel AMT (MPS) listener is off', !(await listening(4433)));
     // 3. the configured login key signs a Rivet-style cookie in
@@ -76,7 +80,11 @@ function cookie(userid) { const o = { u: userid, a: 3, time: Math.floor(Date.now
     const a = await get('/meshagents?id=4', auth);
     ok('Windows x64 agent installer downloads and is a PE file', a.status === 200 && a.body.subarray(0, 2).toString() === 'MZ', a.status + ', ' + a.body.length + ' bytes');
   } catch (e) { ok('integration run', false, e.message); }
-  if (server) { server.kill('SIGTERM'); await sleep(2500); }
+  if (server) {   // stop what we started and wait until it is really gone and the port is free, so a chained run never meets a leftover
+    const gone = new Promise((r) => { if (server.exitCode !== null || server.signalCode) r(); else server.once('exit', () => r()); });
+    server.kill('SIGTERM'); await Promise.race([gone, sleep(15000)]); if (server.exitCode === null && !server.signalCode) server.kill('SIGKILL');
+    for (let i = 0; i < 30 && await listening(PORT); i++) await sleep(500);
+  }
   try { fs.rmSync(data, { recursive: true, force: true }); } catch {}
   console.log(fails ? `FAILED (${fails})` : 'ALL PASSED'); process.exit(fails ? 1 : 0);
 })();

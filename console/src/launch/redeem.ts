@@ -3,6 +3,7 @@
 import { normaliseOrigin } from './link';
 import { HttpError, Transport } from './http';
 import * as net from 'net';
+import { Capabilities, parseCapabilities } from './capabilities';
 
 export const KINDS = ['desktop', 'terminal', 'terminal-ps', 'files'] as const;
 export type LaunchKind = typeof KINDS[number];
@@ -32,10 +33,12 @@ export interface RedeemResult {
   /** Seconds the console has to finish signing in to Mesh, counted from receipt of the response. */
   expiresIn: number;
   report: { url: string; token: string; paths: boolean };
+  /** OPTIONAL (contract proposal): what Core allows beyond the kind. Absent = the console's safe defaults (see capabilities.ts). */
+  capabilities?: Capabilities;
 }
 
-export type RedeemErrorCode = 'invalid_or_expired' | 'approval_required' | 'client_too_old' | 'rate_limited' | 'tls_required' | 'unavailable' | 'network' | 'timeout' | 'failed';
-export interface RedeemError { ok: false; code: RedeemErrorCode; message?: string; minVersion?: string }
+export type RedeemErrorCode = 'invalid_or_expired' | 'approval_required' | 'client_too_old' | 'rate_limited' | 'tls_required' | 'unavailable' | 'network' | 'timeout' | 'invalid_description' | 'failed';
+export interface RedeemError { ok: false; code: RedeemErrorCode; message?: string; minVersion?: string; /** invalid_description only: NAME of the offending response field (never its value), for the log */ field?: string }
 
 // Built from a string so the compiled output keeps the escapes (U+2028/2029 must not appear raw inside a regex literal).
 // \p{Cf} is every Unicode format character (bidi marks and overrides incl. U+061C, zero-width, U+2060-2064, soft hyphen U+00AD, U+180E,
@@ -89,6 +92,8 @@ export function validateRedeem(body: unknown, approvedOrigin: string, opts: { al
   try { ru = new URL(rep.url); } catch { return bad('report.url'); }
   if (ru.username || ru.password || ru.hash || ru.origin !== approvedOrigin) return bad('report.url');
   if (ru.protocol !== 'https:' && !(opts.allowDevLocalhost && ru.protocol === 'http:')) return bad('report.url');
+  const caps = parseCapabilities(body.capabilities);
+  if (!caps.ok) return bad(caps.field);
   const hostForPin = new URL(ms.origin).host;
   return {
     ok: true,
@@ -98,6 +103,7 @@ export function validateRedeem(body: unknown, approvedOrigin: string, opts: { al
       mesh: { server: ms.origin, host: hostForPin, domain: mesh.domain, cookie: mesh.cookie, userid: mesh.userid },
       notice: notice as null | 'notify', expiresIn: Math.min(ei, MAX_EXPIRES_IN),
       report: { url: ru.href, token: rep.token, paths: rep.paths },
+      ...(caps.value ? { capabilities: caps.value } : {}),
     },
   };
 }
@@ -170,6 +176,6 @@ export async function redeem(origin: string, code: string, client: ClientInfo, t
   try { body = JSON.parse(res.body); } catch { body = undefined; }
   if (res.status !== 200) return mapRedeemError(res.status, body);
   const v = validateRedeem(body, origin, opts);
-  if (!v.ok) return { ok: false, code: 'failed' };
+  if (!v.ok) return /^capabilities(\.|$)/.test(v.reason) ? { ok: false, code: 'invalid_description', field: v.reason } : { ok: false, code: 'failed' };
   return { ok: true, value: v.value, receivedAt };
 }
