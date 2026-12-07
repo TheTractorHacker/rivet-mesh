@@ -2,7 +2,7 @@
 
 *For the person installing and testing Rivet Console for the first time. Follow the parts in order. Each step says what you should see.*
 
-Screenshots marked **📷 CAPTURE** are screens that only exist on your own Windows PC or in your Rivet portal; please take them as you go (Windows key + Shift + S) and save them in `docs/images/` using the file name shown. The other screenshots were taken from the app itself.
+Screenshots marked **📷 CAPTURE** are screens that only exist on your own Windows PC or in your Rivet portal; please take them as you go (Windows key + Shift + S) and save them in `docs/images/` using the file name shown. The other screenshots were taken from the app itself, on the **Linux test setup** (no window manager), so they show the app's contents without the Windows title bar, and the first-launch prompt is the Linux dialog style and shows a local test address instead of your `https://` Rivet address. On Windows you will see a normal window frame and the Windows message box. Replace them with your own Windows captures as you test if you want an exact match; the wording and layout of the app itself are the same.
 
 > **Where things stand.** The app and the server are ready to test. The **Connect button inside RivetIT and RivetMSP is not there yet**: those products have to be updated first (see Part 0). Until then you can test everything in the app with *direct mode* (Part 4), which signs in to MeshCentral by hand.
 
