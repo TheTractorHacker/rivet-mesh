@@ -208,7 +208,13 @@ export class DesktopSession extends EventEmitter {
   /** Type arbitrary text through the unicode key path (used by the on-screen keyboard / paste-as-keystrokes). */
   typeText(s: string) {
     if (this.viewOnly) return false;
-    for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); this.sendInput(kvm.keyUnicode(0, c)); this.sendInput(kvm.keyUnicode(1, c)); }
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      // Line breaks and tabs are real keys (VK_RETURN 13, VK_TAB 9): a unicode code point 10 or 9 is not reliably treated as Enter or Tab.
+      if (c === 10 || c === 13) { this.sendInput(kvm.key(0, 13)); this.sendInput(kvm.key(1, 13)); if (c === 13 && s.charCodeAt(i + 1) === 10) i++; continue; }
+      if (c === 9) { this.sendInput(kvm.key(0, 9)); this.sendInput(kvm.key(1, 9)); continue; }
+      this.sendInput(kvm.keyUnicode(0, c)); this.sendInput(kvm.keyUnicode(1, c));
+    }
     return true;
   }
 }

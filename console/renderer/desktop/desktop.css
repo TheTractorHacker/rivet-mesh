@@ -28,3 +28,15 @@ button:disabled{color:#6b7280;cursor:default}
 .xr{display:grid;grid-template-columns:1fr auto;gap:2px 8px;font-size:12px;padding:3px 0;border-top:1px solid #2c323b}
 .xr .n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.xr .s{color:#9aa4b2}.xr.failed .s{color:#f87171}.xr.done .s{color:#86efac}
 .xr progress{grid-column:1/3;width:100%;height:6px}
+
+/* session state, timer, clipboard indicator, focus */
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #93c5fd;outline-offset:2px}
+#cv:focus-visible{outline:none}
+.conn{display:flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:#222831;border:1px solid #2c323b;white-space:nowrap}
+.cdot{width:9px;height:9px;border-radius:50%;background:#fbbf24}
+.conn[data-state=connected] .cdot{background:#34d399}.conn[data-state=closed] .cdot{background:#f87171}.conn[data-state=waiting] .cdot{background:#60a5fa}
+#timer{color:#9aa4b2;font-variant-numeric:tabular-nums}
+.ind{background:#222831}.ind[aria-pressed=true]{background:#14532d;border-color:#166534;color:#dcfce7}.ind.err{background:#7f1d1d;border-color:#991b1b;color:#fee2e2}
+.danger{border-color:#7f2c33}.danger:hover{background:#7f1d1d}
+.sc{border-collapse:collapse}.sc td{padding:3px 8px 3px 0;vertical-align:top}.sc td:first-child{color:#e6e8eb;white-space:nowrap;font-family:ui-monospace,monospace;font-size:12px}
+@media (prefers-reduced-motion:no-preference){#overlay{transition:opacity .15s}}

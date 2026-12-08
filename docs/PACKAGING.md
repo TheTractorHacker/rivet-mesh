@@ -64,6 +64,16 @@ Remove the value (or set it to 0) to turn it off again. Any other value, a missi
 | `%APPDATA%\bg-console\trusted-origins.json` | Approved Rivet origins with the pinned Mesh host, domain and (for a Mesh certificate that is not publicly trusted) its SHA-384 fingerprint. Not secret. Delete the file to make the console ask again |
 | `%APPDATA%\bg-console\credentials.bin`, `pins.json` | Direct mode only (encrypted login token, certificate pins) |
 
+## Turning updates on (what the maintainer must provide)
+
+"Check for updates" (Help menu and start window) exists in every build. It is a no-op with a clear message ("Updates are not set up for this build...") unless the installed build contains `resources/app-update.yml`, which is written only when the CI build had a feed. To switch updates on, provide all of:
+
+1. A code-signing certificate: `WIN_CSC_LINK` (base64 .pfx or URL) and `WIN_CSC_KEY_PASSWORD` as secrets of the `release-signing` environment (see above).
+2. `WIN_PUBLISHER_NAME`: the certificate subject CN. The updater accepts only updates signed by that publisher; the build refuses to sign without it.
+3. A feed URL, `RIVET_UPDATE_URL` (https only): a folder you host that serves `latest.yml`, the installer and its `.blockmap` from the signed CI artifact.
+
+`RIVET_UPDATE_URL` is a BUILD-time setting; setting it on the technician's machine does nothing. The decision logic is `console/src/updates.ts` (tested by `test/polish-unit.js`: no feed, unpackaged, available, up to date, error, version ordering). Installation is never silent: the technician is asked to download and again to restart.
+
 ## Auto-update feed
 
 OFF by default. The feed is compiled in only if `RIVET_UPDATE_URL` (https only) is set at build time; electron-builder then writes `resources/app-update.yml` (provider `generic`) into the installer. Without it there is no `app-update.yml`. Host the installer, `latest.yml` and `.blockmap` from the signed CI artifact at that URL.

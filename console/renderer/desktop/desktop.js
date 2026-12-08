@@ -6,6 +6,46 @@ let name = 'Device', state = 'connecting', viewOnly = false, viewOnlyForced = fa
 let remoteW = 0, remoteH = 0, frames = 0, dirty = false, fps = 0;
 let drawChain = Promise.resolve(), epoch = 0;
 
+// ---- connection state pill, session timer, automatic reconnect ------------------------------------------------------
+let wasConnected = false, closing = false, retryN = 0, retryT = null, timerT = null, since = 0;
+const CONN_TEXT = { connecting: 'Connecting', waiting: 'Waiting for consent', connected: 'Connected', closed: 'Disconnected' };
+function setConn(st) { $('conn').dataset.state = st; $('connText').textContent = CONN_TEXT[st] || st; }
+const pad = (n) => String(n).padStart(2, '0');
+function tick() { const s = Math.floor((Date.now() - since) / 1000); $('timer').textContent = (s >= 3600 ? pad(Math.floor(s / 3600)) + ':' : '') + pad(Math.floor(s / 60) % 60) + ':' + pad(s % 60); }
+function startTimer() { if (timerT) return; since = Date.now(); tick(); $('timer').hidden = false; timerT = setInterval(tick, 1000); }
+function stopTimer() { if (timerT) { clearInterval(timerT); timerT = null; } }
+// An unexpected drop of a session that was working is retried 3 times (2 s, 5 s, 10 s). A refusal (consent denied, no rights) is not retried.
+const NO_RETRY = /launch again|denied|refus|declin|rights|not allowed|not signed in/i;
+function stopRetry() { if (retryT) { clearInterval(retryT); retryT = null; } $('bRetryCancel').hidden = true; }
+function scheduleRetry(detail) {
+  if (retryN >= 3 || NO_RETRY.test(detail)) return;
+  const wait = [2, 5, 10][retryN]; let left = wait; retryN++; const n = retryN;
+  const show = () => overlay(`Disconnected${detail ? ': ' + detail : ''}. Reconnecting in ${left} s (attempt ${n} of 3)...`, true);
+  show(); $('bRetryCancel').hidden = false;
+  retryT = setInterval(() => { left--; if (left <= 0) { stopRetry(); reconnectNow(); } else show(); }, 1000);
+}
+function reconnectNow() { stopRetry(); overlay('Connecting...'); remoteW = 0; api.reconnect(); }
+
+// ---- clipboard sync indicator -------------------------------------------------------------------------------------------
+let clipOn = false, clipAllowed = true, clipNote = '';
+function renderClipInd() {
+  const b = $('bClipInd'); b.hidden = !clipAllowed; b.setAttribute('aria-pressed', String(clipOn));
+  b.classList.toggle('err', clipOn && /^!/.test(clipNote));
+  b.textContent = 'Clipboard sync: ' + (clipOn ? 'on' : 'off') + (clipOn && clipNote ? ' (' + clipNote.replace(/^!/, '') + ')' : '');
+  $('cClipAuto').checked = clipOn;
+}
+function setClipMode(on) { clipOn = !!on; clipNote = ''; renderClipInd(); }
+const hhmm = () => { const d = new Date(); return pad(d.getHours()) + ':' + pad(d.getMinutes()); };
+function clipEvent(ev) {
+  if (ev.auto) { // automatic sync: the indicator says what happened; only a problem also goes to the status line (a toast per paste would be noise)
+    if (ev.ok) clipNote = (ev.dir === 'send' ? 'sent ' : 'received ') + hhmm();
+    else { clipNote = '!problem'; status(ev.error || 'Clipboard sync failed', true); $('bClipInd').title = ev.error || 'Clipboard sync problem'; }
+    renderClipInd(); return;
+  }
+  if (ev.ok) toast(ev.dir === 'send' ? `Clipboard sent (${ev.chars} characters)` : `Clipboard received (${ev.chars} characters)`);
+  else { toast(ev.error || 'Clipboard sync failed', true); status(ev.error || 'Clipboard sync failed', true); }
+}
+
 // ---- title / fps ----------------------------------------------------------------------------------------------
 function setTitle() {
   const label = state === 'connected' ? `Connected  fps:${fps}` : state === 'waiting' ? 'Waiting for user consent' : state === 'closed' ? 'Disconnected' : 'Connecting';
@@ -69,13 +109,17 @@ new ResizeObserver(() => layout()).observe($('stage')); // the stage also change
 api.onEvent((ev) => {
   switch (ev.t) {
     case 'state':
-      state = ev.state; setTitle();
-      if (ev.state === 'connected') overlay(remoteW ? '' : 'Waiting for the first frame...');
+      state = ev.state; setTitle(); setConn(ev.state);
+      if (ev.state === 'connected') { stopRetry(); startTimer(); overlay(remoteW ? '' : 'Waiting for the first frame...'); }
       else if (ev.state === 'waiting') overlay('Waiting for the user at the device to accept the connection...');
-      else if (ev.state === 'closed') overlay('Disconnected' + (ev.detail ? ': ' + ev.detail : ''), !/launch again from Rivet/i.test(ev.detail || '')); // an expired launch session cannot be revived here
+      else if (ev.state === 'closed') {
+        stopTimer(); const revivable = !/launch again from Rivet/i.test(ev.detail || ''); // an expired launch session cannot be revived here
+        overlay('Disconnected' + (ev.detail ? ': ' + ev.detail : ''), revivable);
+        if (revivable && wasConnected && !closing) scheduleRetry(ev.detail || '');
+      }
       else overlay('Connecting...');
       break;
-    case 'screen': resetCanvas(ev.w, ev.h); overlay(''); cv.focus(); break;
+    case 'screen': resetCanvas(ev.w, ev.h); overlay(''); wasConnected = true; retryN = 0; cv.focus(); break;
     case 'tiles': drawTiles(ev); break;
     case 'displays': {
       const sel = $('sDisplay'); const list = ev.displays || [];
@@ -88,13 +132,13 @@ api.onEvent((ev) => {
     case 'inputlock': $('bLock').setAttribute('aria-pressed', String(!!ev.locked)); break;
     case 'viewonly': setViewOnly(ev.on, ev.forced); break;
     case 'fullscreen': $('bFull').setAttribute('aria-pressed', String(ev.on)); break;
+    case 'clipmode': setClipMode(ev.on); break;
+    case 'typed': toast(`Typed ${ev.chars} character${ev.chars === 1 ? '' : 's'} on the device`); break;
     case 'dropped': toast(`Sending ${ev.count} dropped item${ev.count === 1 ? '' : 's'} to the device...`); $('drop').hidden = true; $('xfer').hidden = false; break;
     case 'dropfail': toast(ev.text || 'Could not send the files.', true); status(ev.text || 'Could not send the files.', true); $('drop').hidden = true; break;
     case 'xfer': xferUpdate(ev.job); break;
-    case 'clip':
-      if (ev.ok) toast(ev.dir === 'send' ? `Clipboard sent (${ev.chars} characters)` : `Clipboard received (${ev.chars} characters)`);
-      else { toast(ev.error || 'Clipboard sync failed', true); status(ev.error || 'Clipboard sync failed', true); }
-      break;
+    case 'dropdest': xdest = ev.dest; $('xferDest').textContent = 'Saved on the device in ' + ev.dest; $('xferDest').hidden = false; break;
+    case 'clip': clipEvent(ev); break;
   }
 });
 
@@ -129,8 +173,22 @@ function sendKey(e, down) {
   if (e.repeat && !down) return;
   api.key({ code: e.code, key: e.key, down, ctrl: e.ctrlKey, alt: e.altKey, meta: e.metaKey, altGr: !!(e.getModifierState && e.getModifierState('AltGraph')) });
 }
-window.addEventListener('keydown', (e) => sendKey(e, true), true);
-window.addEventListener('keyup', (e) => sendKey(e, false), true);
+// Local shortcuts. They are checked first and never reach the device. Ctrl+Alt+Shift is also what AltGr+Shift reports on some layouts;
+// only these four letters are taken, everything else on that layer still goes to the device.
+function shortcut(e) {
+  if (e.key === 'Escape' && menus.some(([, p]) => !$(p).hidden)) { closeMenus(); return true; } // Esc closes an open menu; with none open it goes to the device
+  if (e.ctrlKey && e.altKey && e.shiftKey && !e.metaKey && ['KeyF', 'KeyD', 'KeyC'].includes(e.code)) {
+    if (e.repeat) return true;
+    api.releaseKeys();
+    if (e.code === 'KeyF') { api.setFullscreen($('bFull').getAttribute('aria-pressed') !== 'true'); return true; }
+    if (e.code === 'KeyD') { $('bDisc').click(); return true; }
+    if (e.code === 'KeyC' && clipAllowed) { api.clipAuto(!clipOn); return true; }
+  }
+  if (e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && e.code === 'KeyV') { if (e.repeat) return true; api.releaseKeys(); api.pasteType(); return true; } // the device already saw Ctrl and Shift go down: release them first or the typed text would arrive as shortcuts
+  return false;
+}
+window.addEventListener('keydown', (e) => { if (shortcut(e)) { e.preventDefault(); e.stopPropagation(); return; } sendKey(e, true); }, true);
+window.addEventListener('keyup', (e) => { if (e.ctrlKey && e.shiftKey && ['KeyF', 'KeyD', 'KeyC', 'KeyV'].includes(e.code) && (e.altKey || e.code === 'KeyV')) return; sendKey(e, false); }, true);
 window.addEventListener('blur', () => api.releaseKeys());
 
 // ---- toolbar --------------------------------------------------------------------------------------------------
@@ -143,22 +201,30 @@ $('bView').onclick = () => api.setViewOnly(!viewOnly);
 $('bLock').onclick = () => api.setInputLock($('bLock').getAttribute('aria-pressed') !== 'true');
 $('bCad').onclick = () => { if (!viewOnly) api.ctrlAltDel(); };
 $('bFull').onclick = () => api.setFullscreen($('bFull').getAttribute('aria-pressed') !== 'true');
-$('bRetry').onclick = () => { overlay('Connecting...'); remoteW = 0; api.reconnect(); };
+$('bRetry').onclick = reconnectNow;
+$('bRetryCancel').onclick = () => { stopRetry(); retryN = 3; overlay($('ovText').textContent.replace(/\. Reconnecting in.*$/, ''), true); };
+$('bDisc').onclick = () => { closing = true; api.disconnect(); setTimeout(() => { closing = false; }, 1500); }; // a cancelled close (running transfer kept) must not leave auto reconnect off
+$('bPasteType').onclick = () => { api.pasteType(); closeMenus(); };
+$('bClipInd').onclick = () => api.clipAuto(!clipOn);
 $('sDisplay').onchange = (e) => api.setDisplay(Number(e.target.value));
 $('bClipSend').onclick = () => { status('Sending clipboard...'); api.clipSend(); closeMenus(); };
 $('bClipGet').onclick = () => { status('Fetching device clipboard...'); api.clipGet(); closeMenus(); };
 $('cClipAuto').onchange = (e) => api.clipAuto(e.target.checked);
+clipAllowed = false; renderClipInd(); // until main says what this window may do
 
-const menus = [['bClip', 'pClip'], ['bKbd', 'pKbd'], ['bSet', 'pSet']];
-function closeMenus() { for (const [, p] of menus) $(p).hidden = true; cv.focus(); }
-for (const [b, p] of menus) $(b).onclick = (e) => { e.stopPropagation(); const open = $(p).hidden; for (const [, q] of menus) $(q).hidden = true; $(p).hidden = !open; };
-document.addEventListener('click', (e) => { if (!e.target.closest('.menu')) for (const [, p] of menus) $(p).hidden = true; });
+const menus = [['bClip', 'pClip'], ['bKbd', 'pKbd'], ['bSet', 'pSet'], ['bHelp', 'pHelp']];
+function hideMenus() { for (const [b, p] of menus) { $(p).hidden = true; $(b).setAttribute('aria-expanded', 'false'); } }
+function closeMenus() { hideMenus(); cv.focus(); }
+for (const [b, p] of menus) $(b).onclick = (e) => { e.stopPropagation(); const open = $(p).hidden; hideMenus(); $(p).hidden = !open; $(b).setAttribute('aria-expanded', String(open)); };
+document.addEventListener('click', (e) => { if (!e.target.closest('.menu')) hideMenus(); });
 
 function pushSettings() {
   $('oQ').textContent = $('rQ').value; $('oS').textContent = $('rS').value;
   api.setSettings({ type: Number($('sE').value), quality: Number($('rQ').value), scalePct: Number($('rS').value), timer: Number($('sT').value) });
 }
-for (const id of ['rQ', 'rS', 'sT', 'sE']) $(id).onchange = pushSettings;
+for (const id of ['rQ', 'rS', 'sT', 'sE']) $(id).onchange = () => { $('sPreset').value = 'custom'; pushSettings(); };
+const PRESETS = { low: { q: 20, s: 50, t: '100' }, bal: { q: 40, s: 100, t: '50' }, sharp: { q: 75, s: 100, t: '50' } };
+$('sPreset').onchange = (e) => { const p = PRESETS[e.target.value]; if (!p) return; $('rQ').value = p.q; $('rS').value = p.s; $('sT').value = p.t; pushSettings(); };
 $('rQ').oninput = () => { $('oQ').textContent = $('rQ').value; }; $('rS').oninput = () => { $('oS').textContent = $('rS').value; };
 $('sFit').onchange = (e) => { fitMode = e.target.value; layout(); };
 $('bRefresh').onclick = () => { api.refresh(); closeMenus(); };
@@ -180,7 +246,7 @@ for (const [label, code, key] of KEYS) {
 
 // ---- file transfer list (progress and Cancel for dropped files) ---------------------------------------------------
 const fmt = (n) => (n >= 1073741824 ? (n / 1073741824).toFixed(1) + ' GB' : n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n >= 1024 ? Math.round(n / 1024) + ' KB' : n + ' B');
-const xjobs = new Map();
+const xjobs = new Map(); let xdest = '';
 function xferUpdate(j) {
   if (!j || typeof j.id !== 'number') return;
   xjobs.set(j.id, j); $('xfer').hidden = false;
@@ -203,10 +269,10 @@ $('xferClose').onclick = () => { $('xfer').hidden = true; cv.focus(); };
 let filesAllowed = true;
 function applyCaps(caps) {
   if (!caps) return;
-  $('mClip').hidden = !caps.clipboard;
+  $('mClip').hidden = !caps.clipboard; clipAllowed = !!caps.clipboard; renderClipInd();
   filesAllowed = !!caps.files;
   $('drop').classList.toggle('off', !filesAllowed);
-  $('dropText').textContent = filesAllowed ? 'Drop files to send them to the device' : 'File transfer is not enabled for this session';
+  $('dropText').textContent = filesAllowed ? 'Drop files or folders to send them to the device' : 'File transfer is not enabled for this session';
 }
 
 // ---- drag and drop visuals (the preload owns the actual drop and path extraction) ------------------------------
@@ -216,5 +282,5 @@ window.addEventListener('dragleave', () => { dragDepth = Math.max(0, dragDepth -
 window.addEventListener('drop', () => { dragDepth = 0; $('drop').hidden = true; });
 
 api.ready().then((info) => {
-  if (!info) return; name = String(info.name || 'Device'); setTitle(); applyCaps(info.caps); setViewOnly(!!info.viewOnly, !!info.forced);
+  if (!info) return; name = String(info.name || 'Device'); setTitle(); applyCaps(info.caps); setClipMode(!!info.clipAuto); setViewOnly(!!info.viewOnly, !!info.forced);
 });
