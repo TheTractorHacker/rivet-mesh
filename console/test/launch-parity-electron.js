@@ -56,7 +56,8 @@ app.whenReady().then(async () => {
   check('(a) clipboard GET uses the launch client and lands in the OS clipboard', clipCalls.some((c) => c.op === 'get' && c.client === launchClient) && (await clipboard.readText()) === 'REMOTE-TEXT');
   clipCalls.length = 0; await wc.executeJavaScript(`window.desktopApi.clipAuto(true)`); await sleep(200);
   check('(a) turning auto-sync on is reported against the launch client (so Core gets clipboard_sync_on)', syncs.length === 1 && syncs[0].client === launchClient && syncs[0].on === true);
-  clipboard.writeText('FOCUS-TEXT'); win.emit('focus'); await sleep(300); win.emit('blur'); await sleep(300);
+  clipboard.writeText('FOCUS-TEXT'); win.emit('focus'); await sleep(300); ipcMain.emit('desktop:key', { sender: wc }, { code: 'KeyA', key: 'a', down: true }); // ClipSync pulls on blur only after real activity on the device
+  await sleep(50); win.emit('blur'); await sleep(300);
   check('(a) sync on focus / blur use the launch client', clipCalls.some((c) => c.op === 'set' && c.client === launchClient && c.text === 'FOCUS-TEXT') && clipCalls.some((c) => c.op === 'get' && c.client === launchClient));
   check('(a) no clipboard call ever used another client', clipCalls.every((c) => c.client === launchClient));
 
