@@ -40,3 +40,14 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .danger{border-color:#7f2c33}.danger:hover{background:#7f1d1d}
 .sc{border-collapse:collapse}.sc td{padding:3px 8px 3px 0;vertical-align:top}.sc td:first-child{color:#e6e8eb;white-space:nowrap;font-family:ui-monospace,monospace;font-size:12px}
 @media (prefers-reduced-motion:no-preference){#overlay{transition:opacity .15s}}
+
+/* special keys, type text, screenshot, details, view badge, session summary */
+#pKeys{max-height:70vh;overflow:auto;min-width:280px;padding:6px}
+#pKeys button{text-align:left;border:0;background:none;padding:5px 8px;border-radius:4px}#pKeys button:hover,#pKeys button:focus-visible{background:#2a323d}
+#pKeys .grp{color:#9aa4b2;font-size:11px;text-transform:uppercase;letter-spacing:.04em;padding:6px 8px 2px}
+#pType{min-width:340px}#pType textarea{width:100%;resize:vertical;background:#0e1014;color:inherit;border:1px solid #2c323b;border-radius:6px;padding:6px;font:12px ui-monospace,monospace}
+.row{display:flex;gap:8px;align-items:center;justify-content:space-between}#tCount{color:#9aa4b2;font-variant-numeric:tabular-nums}
+.badge{padding:3px 9px;border-radius:999px;background:#7c2d12;border:1px solid #9a3412;color:#fed7aa;font-size:12px}.badge[hidden]{display:none}
+#pDet{min-width:300px}#detList{margin:0;display:grid;grid-template-columns:auto 1fr;gap:3px 14px}#detList dt{color:#9aa4b2}#detList dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
+#rtt{color:#9aa4b2;font-variant-numeric:tabular-nums}
+#ovSummary{color:#9aa4b2;font-size:13px;max-width:640px}#ovSummary[hidden]{display:none}

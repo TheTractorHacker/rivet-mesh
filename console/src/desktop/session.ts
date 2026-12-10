@@ -3,6 +3,7 @@ import { MeshClient, MeshError } from '../mesh';
 import { openTunnel, Tunnel, Proto } from '../tunnel';
 import { Cmd, KvmDecoder, KvmError, KvmPacket, kvm, parseDisplays, parseGeometry, sniffImage, MouseKind, DisplayGeom } from './kvm';
 import { KeyTranslator, KeyInput } from './keymap';
+import { comboById, comboPackets } from './specialkeys';
 
 // Node rights (docs/PROTOCOL.md section 3, canonical meshuser.js:40-63).
 export const Rights = { REMOTECONTROL: 8, REMOTEVIEWONLY: 0x100, NODESKTOP: 0x10000, ADMIN: 0xffffffff } as const;
@@ -66,10 +67,14 @@ export interface DesktopOptions {
  *  'inputlock'(boolean)          remote input lock state
  *  'keystate' (number)           1 NumLock, 2 ScrollLock, 4 CapsLock
  *  'cursor'   (number)           remote cursor index (cmd 88)
+ *  'rtt'      (number)           round trip in ms (probe every 10 s)
  *  'consent'  (string)           text the agent shows while waiting for end-user consent
  */
 export class DesktopSession extends EventEmitter {
   private tunnel?: Tunnel;
+  private rttTimer?: NodeJS.Timeout;
+  rtt = -1; // last measured round trip in ms, -1 = none yet
+  startedAt = 0;
   private decoder = new KvmDecoder((p) => this.onPacket(p));
   private keys = new KeyTranslator();
   private flow = new TileFlow(() => this.tunnel?.pause?.(), () => this.tunnel?.resume?.());
@@ -107,7 +112,13 @@ export class DesktopSession extends EventEmitter {
     });
     t.on('error-frame', (e: any) => this.fail(e)); // a listener threw inside the tunnel's emit
     t.on('ctrl', (m: any) => { if (this.state !== 'closed' && m && m.type === 'console' && typeof m.msg === 'string') { this.setState('waiting'); this.emit('consent', m.msg.slice(0, 2000)); } });
-    t.on('close', () => { if (this.state !== 'closed') this.setState('closed', 'Connection closed'); });
+    t.on('close', () => { if (this.rttTimer) clearInterval(this.rttTimer); if (this.state !== 'closed') this.setState('closed', 'Connection closed'); });
+    t.on('rtt', (ms: number) => { this.rtt = Math.round(ms); this.emit('rtt', this.rtt); });
+    if (typeof (t as any).probeRtt === 'function') { // every 10 s like the web UI; unref'd so it never keeps the process alive
+      const probe = () => { try { (t as any).probeRtt(); } catch { /* the close event reports a dead tunnel */ } };
+      probe(); this.rttTimer = setInterval(probe, 10000); this.rttTimer.unref?.();
+    }
+    this.startedAt = Date.now();
     this.setState('connected');
   }
 
@@ -125,6 +136,7 @@ export class DesktopSession extends EventEmitter {
     if (this.state === 'closed') return;
     this.setState('closed', 'Closed');
     this.flow.reset();
+    if (this.rttTimer) clearInterval(this.rttTimer);
     this.tunnel?.close();
   }
 
@@ -205,6 +217,13 @@ export class DesktopSession extends EventEmitter {
   }
   releaseKeys() { for (const b of this.keys.releaseAll()) this.sendInput(b); }
   ctrlAltDel() { return this.sendInput(kvm.ctrlAltDel()); }
+  /** A special key chord from the Special keys menu (src/desktop/specialkeys.ts). Refused while view only, like every input. */
+  sendCombo(id: unknown): boolean {
+    const c = comboById(id); if (!c || this.viewOnly || this.state === 'closed') return false;
+    for (const b of this.keys.releaseAll()) this.sendInput(b); // anything the technician still holds must not turn the chord into something else
+    for (const b of comboPackets(c)) this.sendInput(b);
+    return true;
+  }
   /** Type arbitrary text through the unicode key path (used by the on-screen keyboard / paste-as-keystrokes). */
   typeText(s: string) {
     if (this.viewOnly) return false;

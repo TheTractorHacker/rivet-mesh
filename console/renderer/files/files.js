@@ -242,6 +242,8 @@ document.addEventListener('keydown', (ev) => {
   if (!$('modal').hidden || ev.target.tagName === 'INPUT') return;
   const p = lastPane;
   if (ev.key === 'F5') { ev.preventDefault(); p.refresh(); }
+  else if ((ev.ctrlKey || ev.metaKey) && (ev.key === 'a' || ev.key === 'A')) { ev.preventDefault(); p.sel = new Set(p.entries.filter((x) => x.type !== 'drive').map((x) => x.name)); p.paintSel(); p.syncButtons(); }
+  else if (ev.key === 'Escape') { p.sel = new Set(); p.paintSel(); p.syncButtons(); }
   else if (ev.key === 'F2') p.rename(); else if (ev.key === 'Delete') p.remove(); else if (ev.key === 'Backspace') p.up();
   else if (ev.key === 'Enter') { const [e] = p.entries.filter((x) => p.sel.has(x.name)); if (e) p.open(e); }
 });

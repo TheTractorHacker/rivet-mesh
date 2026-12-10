@@ -7,7 +7,7 @@
   "scripts": {
     "build": "tsc -p .",
     "start": "npm run build && electron .",
-    "test:unit": "node test/desktop-unit.js && node test/clipsync-unit.js && node test/desktop-wiring-unit.js && node test/polish-unit.js",
+    "test:unit": "node test/desktop-unit.js && node test/clipsync-unit.js && node test/desktop-wiring-unit.js && node test/polish-unit.js && node test/features-unit.js",
     "pack:win:dir": "npm run build && electron-builder --win --dir --config build/electron-builder.config.js",
     "dist:win": "npm run build && electron-builder --win nsis --config build/electron-builder.config.js",
     "test:packaging": "node build/test-config.js",

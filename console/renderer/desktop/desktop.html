@@ -5,8 +5,11 @@
 <link rel="stylesheet" href="desktop.css">
 </head><body>
 <header id="bar" role="toolbar" aria-label="Remote session controls">
-  <div id="conn" class="conn" data-state="connecting" role="status" aria-live="polite"><span class="cdot" aria-hidden="true"></span><span id="connText">Connecting</span><span id="timer" title="Time connected" hidden>00:00</span></div>
+  <div id="conn" class="conn" data-state="connecting" role="status" aria-live="polite"><span class="cdot" aria-hidden="true"></span><span id="connText">Connecting</span><span id="timer" title="Time connected" hidden>00:00</span><span id="rtt" title="Round trip to the device" hidden></span></div>
+  <span id="viewBadge" class="badge" hidden>View only</span>
   <button id="bCad" title="Send Ctrl+Alt+Del to the device">Ctrl+Alt+Del</button>
+  <div class="menu" id="mKeys"><button id="bKeys" aria-haspopup="true" aria-expanded="false" aria-controls="pKeys" title="Key combinations your own computer would catch (Alt+Tab, Windows key ...)">Special keys</button>
+    <div class="pop" id="pKeys" hidden role="menu" aria-label="Special keys"></div></div>
   <div class="menu" id="mClip"><button id="bClip" aria-haspopup="true" aria-expanded="false" aria-controls="pClip">Clipboard</button>
     <div class="pop" id="pClip" hidden>
       <button id="bClipSend">Send clipboard to device</button>
@@ -16,11 +19,17 @@
       <small>Text only, up to 256K characters. When on, your clipboard is sent to the device when this window gains focus or before you press Ctrl+V on it, and the device clipboard is fetched after Ctrl+C or Ctrl+X and when you leave this window. Never while view only.</small>
     </div></div>
   <div class="menu"><button id="bKbd" aria-haspopup="true" aria-expanded="false" aria-controls="pKbd">Keyboard</button>
-    <div class="pop" id="pKbd" hidden><div class="keys" id="keys"></div><small>On-screen keys (basic stub).</small></div></div>
+    <div class="pop" id="pKbd" hidden><div class="keys" id="keys"></div><small>On-screen keys. Modifier keys stay down until you click them again.</small></div></div>
+  <div class="menu"><button id="bType" aria-haspopup="true" aria-expanded="false" aria-controls="pType" title="Type text on the device as keystrokes">Type text</button>
+    <div class="pop" id="pType" hidden><textarea id="tText" rows="5" maxlength="2000" spellcheck="false" aria-label="Text to type on the device" placeholder="Text to type on the device (up to 2000 characters). Put the cursor in the right place on the device first."></textarea>
+      <div class="row"><button id="bTypeGo">Type it</button><span id="tCount" aria-live="polite">0 / 2000</span></div></div></div>
   <select id="sDisplay" title="Display" hidden></select>
   <button id="bView" title="Do not send your mouse or keyboard to the device" aria-pressed="false">View only</button>
   <button id="bLock" title="Lock the device's own keyboard and mouse" aria-pressed="false">Lock device input</button>
+  <button id="bShot" title="Save a picture of the remote screen to a file">Screenshot</button>
   <button id="bFull" aria-pressed="false" title="Fullscreen (Ctrl+Alt+Shift+F)">Fullscreen</button>
+  <div class="menu"><button id="bDet" aria-haspopup="true" aria-expanded="false" aria-controls="pDet" title="Connection details">Details</button>
+    <div class="pop" id="pDet" hidden><dl id="detList"></dl><small>Round trip is measured every 10 seconds through the relay. Bitrate is the screen data received over the last 5 seconds.</small></div></div>
   <div class="menu"><button id="bSet" aria-haspopup="true" aria-expanded="false" aria-controls="pSet">Settings</button>
     <div class="pop" id="pSet" hidden>
       <label>Preset <select id="sPreset"><option value="low">Low bandwidth</option><option value="bal" selected>Balanced</option><option value="sharp">Sharp</option><option value="custom">Custom</option></select></label>
@@ -28,7 +37,10 @@
       <label>Remote scale <input type="range" id="rS" min="10" max="100" step="10" value="100"><output id="oS">100</output>%</label>
       <label>Max frame rate <select id="sT"><option value="100">10 fps</option><option value="50" selected>20 fps</option><option value="33">30 fps</option><option value="20">50 fps</option></select></label>
       <label>Encoding <select id="sE"><option value="1" selected>JPEG</option><option value="2">PNG</option><option value="4">WebP</option></select></label>
-      <label>View <select id="sFit"><option value="fit" selected>Scale to fit</option><option value="actual">Actual size</option></select></label>
+      <label>Zoom <select id="sFit"><option value="fit" selected>Scale to fit</option><option value="actual">Actual size (100%)</option><option value="50">50%</option><option value="75">75%</option><option value="125">125%</option><option value="150">150%</option><option value="200">200%</option></select></label>
+      <label><input type="checkbox" id="cSwap"> Swap mouse buttons</label>
+      <label><input type="checkbox" id="cRev"> Reverse mouse wheel</label>
+      <small>These settings are remembered for this device.</small>
       <button id="bRefresh">Refresh screen</button>
     </div></div>
   <div class="menu"><button id="bHelp" aria-haspopup="true" aria-expanded="false" aria-controls="pHelp" title="Keyboard shortcuts">Shortcuts</button>
@@ -44,10 +56,11 @@
   <span id="status" role="status" aria-live="polite"></span>
 </header>
 <main id="stage"><canvas id="cv" tabindex="0" width="1" height="1"></canvas>
-  <div id="overlay"><div id="ovText">Connecting...</div><button id="bRetry" hidden>Reconnect now</button><button id="bRetryCancel" hidden>Stop trying</button></div>
+  <div id="overlay"><div id="ovText">Connecting...</div><div id="ovSummary" hidden></div><button id="bRetry" hidden>Reconnect now</button><button id="bRetryCancel" hidden>Stop trying</button></div>
   <div id="drop" hidden aria-hidden="true"><span id="dropText">Drop files or folders to send them to the device</span></div>
   <div id="xfer" hidden role="status" aria-live="polite"><div id="xferHead"><b id="xferTitle">File transfer</b><button id="xferCancel" title="Cancel the transfers that are still running">Cancel</button><button id="xferClose" title="Hide this list">Hide</button></div><small id="xferDest" hidden></small><div id="xferRows"></div></div>
   <div id="toast" hidden role="status" aria-live="polite"></div>
 </main>
+<script src="logic.js"></script>
 <script src="desktop.js"></script>
 </body></html>

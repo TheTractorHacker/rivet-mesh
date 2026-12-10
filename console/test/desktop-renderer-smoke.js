@@ -12,8 +12,12 @@ const rec = (n) => (...a) => { window.__calls.push([n, ...a]); };
 window.desktopApi = { ready: async () => window.__info, onEvent: (f) => { window.__emit = f; }, reconnect: rec('reconnect'), mouse: rec('mouse'), key: rec('key'), tileAck: rec('tileAck'),
   releaseKeys: rec('releaseKeys'), ctrlAltDel: rec('cad'), refresh: rec('refresh'), setDisplay: rec('setDisplay'), setViewOnly: rec('setViewOnly'), setInputLock: rec('lock'), typeText: rec('typeText'),
   setSettings: rec('setSettings'), setFullscreen: rec('fullscreen'), cancelTransfers: rec('cancel'), clipAuto: rec('clipAuto'), clipSend: async () => { window.__calls.push(['clipSend']); return true; },
-  clipGet: async () => true, pasteType: rec('pasteType'), disconnect: rec('disconnect') };
-window.__info = { name: 'LAB-PC', nodeid: 'node//x', caps: { clipboard: true, files: true }, clipAuto: true, viewOnly: false, forced: false };
+  clipGet: async () => true, pasteType: rec('pasteType'), disconnect: rec('disconnect'), combo: rec('combo'), saveView: rec('saveView'),
+  screenshot: async (b) => { window.__calls.push(['screenshot', b.byteLength]); return window.__shot; } };
+window.__shot = { ok: true, name: 'shot.png' };
+window.__info = { name: 'LAB-PC', nodeid: 'node//x', caps: { clipboard: true, files: true }, clipAuto: true, viewOnly: false, forced: false,
+  combos: [{ id: 'alt-tab', label: 'Alt+Tab', group: 'window' }, { id: 'win', label: 'Windows key', group: 'system' }, { id: 'esc', label: 'Esc', group: 'keys' }],
+  view: { preset: 'sharp', quality: 75, scalePct: 100, timer: 33, type: 4, zoom: '125', swapMouse: true, reverseWheel: false } };
 `);
 app.on('window-all-closed', () => {});
 app.whenReady().then(async () => {
@@ -26,6 +30,7 @@ app.whenReady().then(async () => {
   const key = (code, mods = {}) => js(`(()=>{document.getElementById('cv').focus();const e=new KeyboardEvent('keydown',${JSON.stringify({ code, key: code.replace('Key', '').toLowerCase(), bubbles: true, cancelable: true, ...mods })});window.dispatchEvent(e);return e.defaultPrevented})()`);
 
   check('no script errors at load', errs.length === 0, errs);
+  check('remembered view is applied from ready()', await js(`document.getElementById('sFit').value==='125' && document.getElementById('cSwap').checked && document.getElementById('sPreset').value==='sharp' && document.getElementById('rQ').value==='75' && document.getElementById('sE').value==='4' && document.getElementById('sT').value==='33'`));
   check('initial: connecting pill, timer hidden, clipboard indicator on', await js(`document.getElementById('conn').dataset.state==='connecting' && document.getElementById('timer').hidden && /Clipboard sync: on/.test(document.getElementById('bClipInd').textContent)`));
   await emit({ t: 'state', state: 'connected' }); await emit({ t: 'screen', w: 800, h: 600 }); await sleep(1300);
   check('connected: pill green state text, timer visible and ticking', await js(`document.getElementById('conn').dataset.state==='connected' && !document.getElementById('timer').hidden && /^\\d\\d:\\d\\d$/.test(document.getElementById('timer').textContent) && document.getElementById('timer').textContent!=='00:00'`));
@@ -72,6 +77,55 @@ app.whenReady().then(async () => {
   await js(`document.getElementById('bPasteType').click()`);
   check('menu item Type clipboard on device calls pasteType', (await calls()).some((x) => x[0] === 'pasteType'));
 
+
+  // ---- feature parity: remembered view, special keys, type text, screenshot, details, zoom, mouse options ----
+  await clear(); await js(`(()=>{const c=document.getElementById('cv');c.focus();c.dispatchEvent(new MouseEvent('mousedown',{button:0,clientX:10,clientY:10,bubbles:true,cancelable:true}));window.dispatchEvent(new MouseEvent('mouseup',{button:0,clientX:10,clientY:10,bubbles:true}))})()`); c = await calls();
+  check('swap mouse buttons: a left click goes to the device as a right click', c.filter((x) => x[0] === 'mouse').map((x) => x[1].button).join() === 'right,right', c);
+  await js(`(()=>{const w=document.getElementById('cSwap'); w.checked=false; w.dispatchEvent(new Event('change'))})()`);
+  check('changing a mouse option is remembered through saveView', (await calls()).some((x) => x[0] === 'saveView' && x[1].swapMouse === false && x[1].zoom === '125' && x[1].type === 4));
+  await clear(); await js(`(()=>{const z=document.getElementById('sFit'); z.value='50'; z.dispatchEvent(new Event('change'))})()`);
+  check('zoom 50 percent: canvas is half the remote size and the choice is remembered', await js(`document.getElementById('cv').style.width==='400px' && document.getElementById('cv').style.height==='300px'`) && (await calls()).some((x) => x[0] === 'saveView' && x[1].zoom === '50'));
+  await js(`(()=>{const z=document.getElementById('sFit'); z.value='200'; z.dispatchEvent(new Event('change'))})()`);
+  check('zoom 200 percent: canvas twice the size, stage scrolls from the top left', await js(`document.getElementById('cv').style.width==='1600px' && document.getElementById('stage').style.alignItems==='flex-start'`));
+  await js(`(()=>{const z=document.getElementById('sFit'); z.value='fit'; z.dispatchEvent(new Event('change'))})()`);
+  check('fit: canvas fits the stage', await js(`document.getElementById('cv').getBoundingClientRect().width <= document.getElementById('stage').clientWidth && document.getElementById('stage').style.alignItems==='center'`));
+  await emit({ t: 'displays', displays: [0, 1, 65535], selected: 1, geometry: [{ id: 0, w: 1920, h: 1080 }, { id: 1, w: 2560, h: 1440 }] });
+  check('display selector shows the resolution of each display', await js(`[...document.querySelectorAll('#sDisplay option')].map((o)=>o.textContent).join('|')==='Display 0 (1920x1080)|Display 1 (2560x1440)|All displays' && !document.getElementById('sDisplay').hidden`));
+  await emit({ t: 'displays', displays: [0], selected: 0, geometry: [] });
+  check('a single display hides the selector', await js(`document.getElementById('sDisplay').hidden`));
+
+  await js(`document.getElementById('bKeys').click()`);
+  check('special keys menu: Ctrl+Alt+Del first, then the chords main sent, grouped', await js(`!document.getElementById('pKeys').hidden && [...document.querySelectorAll('#pKeys button')].map((b)=>b.textContent).join('|')==='Ctrl+Alt+Del|Windows key|Alt+Tab|Esc' && document.getElementById('bKeys').getAttribute('aria-expanded')==='true'`), await js(`[...document.querySelectorAll('#pKeys button')].map((b)=>b.textContent).join('|')`));
+  await clear(); await js(`[...document.querySelectorAll('#pKeys button')].find((b)=>b.textContent==='Alt+Tab').click()`); c = await calls();
+  check('choosing Alt+Tab sends combo alt-tab only, and closes the menu', c.length === 1 && c[0][0] === 'combo' && c[0][1] === 'alt-tab' && await js(`document.getElementById('pKeys').hidden`), c);
+  await clear(); await js(`document.getElementById('bKeys').click(); [...document.querySelectorAll('#pKeys button')][0].click()`);
+  check('Ctrl+Alt+Del entry uses the dedicated command', (await calls()).some((x) => x[0] === 'cad'));
+  await emit({ t: 'viewonly', on: true, forced: false });
+  check('view only: badge shown, special keys, type text and Ctrl+Alt+Del disabled', await js(`!document.getElementById('viewBadge').hidden && document.getElementById('bKeys').disabled && document.getElementById('bTypeGo').disabled && document.getElementById('bCad').disabled`));
+  await clear(); await js(`document.getElementById('bKeys').disabled=false; document.getElementById('bKeys').click(); [...document.querySelectorAll('#pKeys button')][2].click()`);
+  check('view only: even a forced click sends no combo', !(await calls()).some((x) => x[0] === 'combo' || x[0] === 'cad'));
+  await emit({ t: 'viewonly', on: false, forced: false });
+  check('view only off: controls back', await js(`document.getElementById('viewBadge').hidden && !document.getElementById('bKeys').disabled && !document.getElementById('bTypeGo').disabled`));
+
+  await js(`document.getElementById('bType').click(); (()=>{const t=document.getElementById('tText'); t.value='Hello\\r\\nWorld'; t.dispatchEvent(new Event('input'))})()`);
+  check('type text box counts characters', await js(`document.getElementById('tCount').textContent==='11 / 2000'`));
+  await clear(); await js(`document.getElementById('bTypeGo').click()`); c = await calls();
+  check('Type it sends the text with plain newlines, and says so', c.length === 1 && c[0][0] === 'typeText' && c[0][1] === 'Hello\nWorld' && await js(`/Typing 11 characters/.test(document.getElementById('toast').textContent)`), c);
+
+  await clear(); await js(`document.getElementById('bShot').click()`); await sleep(400); c = await calls();
+  check('screenshot: sends PNG bytes of the canvas to main and confirms the saved name', c.some((x) => x[0] === 'screenshot' && x[1] > 50) && await js(`/Screenshot saved \\(shot.png\\)/.test(document.getElementById('toast').textContent)`), c);
+  await js(`window.__shot = { ok: false, canceled: true }; document.getElementById('toast').hidden = true; document.getElementById('bShot').click()`); await sleep(400);
+  check('screenshot: cancelling the dialog says nothing', await js(`document.getElementById('toast').hidden`));
+  await js(`window.__shot = { ok: false, error: 'Could not save the screenshot.' }; document.getElementById('bShot').click()`); await sleep(400);
+  check('screenshot: an error is shown', await js(`/Could not save/.test(document.getElementById('toast').textContent)`));
+
+  await emit({ t: 'rtt', ms: 37 });
+  check('round trip shows next to the timer', await js(`!document.getElementById('rtt').hidden && document.getElementById('rtt').textContent==='37 ms'`));
+  await js(`document.getElementById('bDet').click()`); await sleep(50);
+  const det = await js(`[...document.querySelectorAll('#detList dt')].map((d)=>d.textContent+'='+d.nextSibling.textContent).join(';')`);
+  check('details panel: resolution, frame rate, bitrate, round trip, encoding', /Remote screen=800 x 600/.test(det) && /Round trip=37 ms/.test(det) && /Bitrate=/.test(det) && /Encoding=(JPEG|PNG|WebP), quality \d+, \d+% scale, up to \d+ fps/.test(det) && /Frame rate=\d+ fps/.test(det) && /State=Connected/.test(det), det);
+  await js(`document.getElementById('bDet').click()`);
+
   // drop
   await emit({ t: 'dropped', count: 2 }); await emit({ t: 'dropdest', dest: 'C:\\Users\\Public\\Desktop' });
   await emit({ t: 'xfer', job: { id: 1, name: 'a.txt', size: 100, transferred: 50, state: 'running' } });
@@ -84,6 +138,8 @@ app.whenReady().then(async () => {
   await sleep(1700); // the Disconnect shortcut above arms a 1.5 s guard against auto reconnect
   await clear(); await emit({ t: 'state', state: 'closed', detail: 'Connection closed' }); await sleep(100);
   check('unexpected drop: Disconnected + countdown + Reconnect now + Stop trying', await js(`/Disconnected/.test(document.getElementById('ovText').textContent) && /Reconnecting in \\d+ s \\(attempt 1 of 3\\)/.test(document.getElementById('ovText').textContent) && !document.getElementById('bRetry').hidden && !document.getElementById('bRetryCancel').hidden && document.getElementById('conn').dataset.state==='closed'`), await js(`document.getElementById('ovText').textContent`));
+  check('session ended: summary line with duration, data and the file count', await js(`!document.getElementById('ovSummary').hidden && /^Session lasted \\d\\d:\\d\\d, received 0 B/.test(document.getElementById('ovSummary').textContent)`), await js(`document.getElementById('ovSummary').textContent`));
+  check('session ended: round trip cleared', await js(`document.getElementById('rtt').hidden`));
   await sleep(2300); c = await calls();
   check('after the countdown it reconnects by itself', c.some((x) => x[0] === 'reconnect'), c);
   await emit({ t: 'state', state: 'closed', detail: 'Connection closed' }); await sleep(100); await js(`document.getElementById('bRetryCancel').click()`); await clear(); await sleep(2600);

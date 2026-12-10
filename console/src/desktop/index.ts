@@ -4,8 +4,11 @@ import { MeshClient } from '../mesh';
 import { DesktopSession, DesktopSettings, desktopRights } from './session';
 import { RemoteClipboard } from './clipboard';
 import { ClipSync } from './clipsync';
-import { fitBounds } from '../prefs';
-import type { SavedBounds } from '../prefs';
+import { fitBounds, sanitizeView, DEFAULT_VIEW } from '../prefs';
+import type { SavedBounds, DeviceView } from '../prefs';
+import { comboList } from './specialkeys';
+import { checkShot, screenshotName } from './screenshot';
+import * as fs from 'fs';
 import type { DropOutcome } from '../launch/drop';
 import { FILES_DISABLED_MESSAGE, CLIPBOARD_DISABLED_MESSAGE } from '../launch/capabilities';
 
@@ -26,16 +29,18 @@ export interface DesktopHost {
   /** Called when the technician switches automatic clipboard sync on or off in a desktop window (never carries clipboard text). */
   /** A window with a running transfer is being closed: ask the technician. Default: a native message box (default button "Let it finish"). */
   confirmClose?(win: BrowserWindow): Promise<'cancel' | 'finish'>;
+  /** Where to save a screenshot. Default: the native save dialog. Resolves to a file path, or undefined when the technician cancels. */
+  pickScreenshotPath?(win: BrowserWindow, defaultName: string): Promise<string | undefined>;
   onClipSync?(info: { nodeid: string; client: MeshClient | null; on: boolean }): void;
   /** Remembered settings: automatic clipboard sync (on by default) and the window bounds per device. Optional; tests omit it. */
-  prefs?: { clipSync(): boolean; setClipSync(on: boolean): void; getBounds(key: string): SavedBounds | undefined; setBounds(key: string, b: SavedBounds): void };
+  prefs?: { clipSync(): boolean; setClipSync(on: boolean): void; getView?(key: string): DeviceView | undefined; setView?(key: string, v: unknown): void; getBounds(key: string): SavedBounds | undefined; setBounds(key: string, b: SavedBounds): void };
 }
 
 /** ONE listener per (window, queue) with the combined set of job ids that are not finished yet; it detaches itself when the set drains. */
 interface XferSub { queue: { on(ev: 'update', f: (j: any) => void): unknown; off(ev: 'update', f: (j: any) => void): unknown; cancel(id: number): void }; ids: Set<number>; fn: (j: any) => void }
 const XFER_DONE = ['done', 'failed', 'cancelled', 'skipped'];
 export const CLOSE_WITH_TRANSFER_MESSAGE = 'A file transfer is still running; the session ends when it finishes. Cancel it?';
-interface Entry { caps: WindowCaps; xfers: Map<object, XferSub>; pendingDrops: number; cancelRequested: boolean; closing: boolean; asking: boolean; win: BrowserWindow; client?: MeshClient; nodeid: string; name: string; rights?: number; session?: DesktopSession; clip?: RemoteClipboard; sync?: ClipSync; auto: boolean; gate: Promise<void> | null; reportedSync: boolean; started: boolean; viewOnly: boolean }
+interface Entry { caps: WindowCaps; xfers: Map<object, XferSub>; pendingDrops: number; cancelRequested: boolean; closing: boolean; asking: boolean; win: BrowserWindow; client?: MeshClient; nodeid: string; name: string; rights?: number; session?: DesktopSession; clip?: RemoteClipboard; sync?: ClipSync; auto: boolean; gate: Promise<void> | null; reportedSync: boolean; started: boolean; viewOnly: boolean; view: DeviceView; shotBusy: boolean }
 
 const MAX_TYPE = 4096;
 const num = (v: unknown, lo: number, hi: number, d: number) => (typeof v === 'number' && isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d);
@@ -76,7 +81,7 @@ export function registerDesktop(ipc: IpcMain, host: DesktopHost) {
     const client = e.client ?? host.getClient(); // a launch session's window uses that session's own client
     if (!client) { emit(e, { t: 'state', state: 'closed', detail: 'Not signed in' }); return; }
     e.session?.removeAllListeners(); e.session?.close();
-    const s = new DesktopSession(client, e.nodeid, { viewOnly: e.viewOnly });
+    const s = new DesktopSession(client, e.nodeid, { viewOnly: e.viewOnly, settings: { type: e.view.type, quality: e.view.quality, scalePct: e.view.scalePct, timer: e.view.timer } });
     e.session = s; e.clip = new RemoteClipboard(client, e.nodeid);
     e.sync?.dispose();
     const sync = e.sync = new ClipSync({
@@ -102,6 +107,7 @@ export function registerDesktop(ipc: IpcMain, host: DesktopHost) {
     s.on('inputlock', (v) => emit(e, { t: 'inputlock', locked: v }));
     s.on('keystate', (v) => emit(e, { t: 'keystate', value: v }));
     s.on('cursor', (v) => emit(e, { t: 'cursor', index: v }));
+    s.on('rtt', (ms) => emit(e, { t: 'rtt', ms }));
     try { await s.start(); } catch { /* state event already carries the error */ }
   }
 
@@ -126,7 +132,7 @@ export function registerDesktop(ipc: IpcMain, host: DesktopHost) {
     // HTML collapses the double space of the required title format, so the window title is set here.
     win.on('page-title-updated', (ev, t) => { ev.preventDefault(); win.setTitle(t.replace(/ Connected fps:/, ' Connected  fps:')); });
     const id = win.webContents.id;
-    const e: Entry = { caps: { clipboard: opts.caps?.clipboard !== false, files: opts.caps?.files !== false }, xfers: new Map(), pendingDrops: 0, cancelRequested: false, closing: false, asking: false, win, client: opts.client, nodeid, name: String(name), rights: opts.rights, auto: false, gate: null, reportedSync: false, started: false, viewOnly: r.viewOnly || !!opts.viewOnly };
+    const e: Entry = { caps: { clipboard: opts.caps?.clipboard !== false, files: opts.caps?.files !== false }, xfers: new Map(), pendingDrops: 0, cancelRequested: false, closing: false, asking: false, win, client: opts.client, nodeid, name: String(name), rights: opts.rights, auto: false, gate: null, reportedSync: false, started: false, viewOnly: r.viewOnly || !!opts.viewOnly, view: (() => { try { return host.prefs?.getView?.(nodeid) ?? DEFAULT_VIEW; } catch { return DEFAULT_VIEW; } })(), shotBusy: false };
     e.auto = e.caps.clipboard && !!host.prefs?.clipSync();
     entries.set(id, e);
     const saveBounds = () => { if (win.isDestroyed() || win.isFullScreen() || win.isMinimized()) return; try { host.prefs?.setBounds(nodeid, { ...win.getNormalBounds(), maximized: win.isMaximized() }); } catch { /* best effort */ } };
@@ -157,7 +163,7 @@ export function registerDesktop(ipc: IpcMain, host: DesktopHost) {
   ipc.handle('desktop:ready', (ev) => {
     const e = by(ev); if (!e) return null;
     if (!e.started) { e.started = true; setTimeout(() => connect(e), 0); }
-    return { name: e.name, nodeid: e.nodeid, caps: e.caps, clipAuto: e.auto && e.caps.clipboard, viewOnly: e.viewOnly, forced: desktopRights(e.rights).viewOnly, settings: e.session?.settings };
+    return { name: e.name, nodeid: e.nodeid, caps: e.caps, clipAuto: e.auto && e.caps.clipboard, viewOnly: e.viewOnly, forced: desktopRights(e.rights).viewOnly, settings: e.session?.settings, view: e.view, combos: comboList() };
   });
   ipc.on('desktop:reconnect', (ev) => { const e = by(ev); if (e) connect(e); });
   ipc.on('desktop:mouse', (ev, m: any) => {
@@ -185,6 +191,25 @@ export function registerDesktop(ipc: IpcMain, host: DesktopHost) {
   ipc.on('desktop:tileAck', (ev, n: unknown) => { by(ev)?.session?.ackTiles(typeof n === 'number' ? n : 0); });
   ipc.on('desktop:releaseKeys', (ev) => by(ev)?.session?.releaseKeys());
   ipc.on('desktop:cad', (ev) => by(ev)?.session?.ctrlAltDel());
+  ipc.on('desktop:combo', (ev, id: unknown) => { by(ev)?.session?.sendCombo(id); });
+  // Remembered per-device view settings (encoding, quality, zoom, mouse options). Sanitized; nothing else is stored.
+  ipc.on('desktop:saveView', (ev, v: unknown) => { const e = by(ev); if (!e) return; e.view = sanitizeView(v); try { host.prefs?.setView?.(e.nodeid, e.view); } catch { /* best effort */ } });
+  // Screenshot: the page sends PNG bytes of its canvas; main asks where to save and writes the file. Nothing about the image or the path is logged.
+  ipc.handle('desktop:screenshot', async (ev, data: unknown) => {
+    const e = by(ev); if (!e) return { ok: false, error: 'No session' };
+    const png = checkShot(data); if (!png) return { ok: false, error: 'The screenshot was empty or not a valid image.' };
+    if (e.shotBusy) return { ok: false, error: 'A screenshot is already being saved.' };
+    e.shotBusy = true;
+    try {
+      const name = screenshotName(e.name);
+      const pick = host.pickScreenshotPath ?? (async (w: BrowserWindow, n: string) => { const r = await dialog.showSaveDialog(w, { title: 'Save screenshot', defaultPath: n, filters: [{ name: 'PNG image', extensions: ['png'] }] }); return r.canceled ? undefined : r.filePath; });
+      const file = await pick(e.win, name);
+      if (!file) return { ok: false, canceled: true };
+      await fs.promises.writeFile(file, png);
+      return { ok: true, name: path.basename(file) };
+    } catch { return { ok: false, error: 'Could not save the screenshot.' }; }
+    finally { e.shotBusy = false; }
+  });
   ipc.on('desktop:refresh', (ev) => by(ev)?.session?.refresh());
   ipc.on('desktop:setDisplay', (ev, n: number) => { if (Number.isInteger(n) && n >= 0 && n <= 65535) by(ev)?.session?.setDisplay(n); });
   ipc.on('desktop:viewOnly', (ev, v: boolean) => { const e = by(ev); if (!e) return; const r = desktopRights(e.rights); e.viewOnly = r.viewOnly || !!v; e.session?.setViewOnly(e.viewOnly); emit(e, { t: 'viewonly', on: e.viewOnly, forced: r.viewOnly }); });

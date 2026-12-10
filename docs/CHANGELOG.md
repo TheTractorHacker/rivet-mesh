@@ -1,5 +1,32 @@
 # Changelog
 
+## Unreleased
+
+Feature-parity pass against MeshCentral's own web session UI. The full comparison, with what was skipped and why, is `docs/FEATURE-PARITY.md`. All of it is Windows-unverified (built and tested on Linux). Contract v1.2, `capabilities` booleans and the policy gates are unchanged.
+
+### Remote desktop
+- Special keys menu: 22 chords (Alt+Tab, Alt+F4, Alt+Esc, Ctrl+Shift+Esc, Ctrl+Esc, Windows key, Win+D/E/L/M/R/X/Tab/arrows, Esc, Print Screen, Alt+Print Screen, Menu key, Shift+F10) plus Ctrl+Alt+Del. Same chord order and key actions as MeshCentral's own list. Refused while view only.
+- Screenshot button: saves the remote screen as a PNG through the native save dialog. Nothing about the image or the path is logged.
+- Type text box (up to 2000 characters) types text on the device as keystrokes, without the clipboard.
+- Zoom: scale to fit, 50, 75, 100, 125, 150 and 200 percent (scrolls when larger than the window). Swap mouse buttons and reverse mouse wheel options.
+- Quality preset, quality, remote scale, frame rate, encoding, zoom and the mouse options are now remembered per device (display choices only; capped at 50 devices).
+- Display selector shows each display's resolution when the agent reports it.
+- Connection details panel: remote screen size, shown size, frame rate, bitrate (5 s average), data received, round trip, encoding settings, connected time. Round trip (measured every 10 s through the relay, like the web UI) also shows next to the session timer.
+- A "View only" badge while input is off; Ctrl+Alt+Del, Special keys and Type text are disabled with it.
+- When a session ends the overlay shows a one-line summary: duration, data received, files sent or failed, reconnects. Counts only.
+
+### Terminal
+- Toolbar: Copy, Paste, Select all, Clear (local scrollback only), A- / A+ font size. Ctrl+Plus, Ctrl+Minus, Ctrl+0, Ctrl+Shift+A, Ctrl+Shift+K. Font size is remembered.
+
+### Chat
+- Unread count in the window title while the window is in the background; a "New messages below" button when a message arrives while scrolled up.
+
+### Files
+- Ctrl+A selects everything in the active pane, Esc clears the selection. (Dragging between panes, the transfer queue with Cancel and Retry, conflict prompts, and confirm dialogs for rename and delete already existed.)
+
+### Tests
+- New `test/features-unit.js` (27 checks) and `test/renderer-extras-smoke.js` (19 checks); `test/desktop-renderer-smoke.js` grew from 29 to 52 checks.
+
 ## 0.1.0-rc.2
 
 Polish release after the first real use of rc.1 (Windows build of 2026-11-15). Windows behaviour is unverified until the maintainer runs the checklist in `docs/TESTING.md` ("rc.2 manual checks").

@@ -69,3 +69,22 @@ Idle CPU of the app with a static desktop session open; fps with a busy screen; 
 | F14 | Move and resize the session window, close, open the same device again | Same size, position (and maximised state) |
 | F15 | Help > Check for updates | "Updates are not set up for this build..." (no feed). No network call |
 | F16 | Tab through the toolbar with the keyboard | Visible focus outline on every control; menus announce expanded/collapsed |
+
+## G. Feature-parity manual checks (Windows, Unreleased build)
+All unverified on Windows. Automated coverage on Linux: `test/features-unit.js`, `test/desktop-renderer-smoke.js`, `test/renderer-extras-smoke.js`.
+| # | Step | Expect |
+|---|---|---|
+| G1 | Special keys > Alt+Tab with two windows open on the device | The device switches windows (your own computer does not) |
+| G2 | Special keys > Windows key, then Win+D, Win+L | Start menu opens; desktop shows; the device locks |
+| G3 | Special keys > Ctrl+Shift+Esc | Task Manager opens on the device |
+| G4 | Turn View only on; open Special keys | Menu button, Type text and Ctrl+Alt+Del are disabled; "View only" badge shows |
+| G5 | Type text: open a Notepad on the device, put the text cursor in it, type a few lines in the box, Type it | Text appears with line breaks as Enter |
+| G6 | Screenshot | Save dialog with `Desktop-<device>-<date>.png`; file opens and matches the session; Cancel saves nothing |
+| G7 | Zoom: 50%, 200%, back to Scale to fit; close the window and reopen the same device | Canvas follows the choice (scrolls at 200%); the choice, quality preset and mouse options are still set after reopening |
+| G8 | Swap mouse buttons on, right-click and left-click on the device | Buttons are swapped; wheel direction flips with Reverse wheel |
+| G9 | Device with two monitors | Display selector lists each display with its resolution; All displays works |
+| G10 | Details menu during a busy screen | Frame rate, bitrate and received data move; round trip shows in ms (a number after the first 10 s tick at the latest) |
+| G11 | Stop the device agent mid-session | After the reconnect tries fail, the overlay shows "Session lasted mm:ss, received ..." |
+| G12 | Terminal: A+ twice, close, open again | Font size is remembered; Ctrl+0 resets; Clear empties the window but not the device; Paste types the clipboard |
+| G13 | Chat: switch to another window, have the user send a message | Window title shows "(1) ..." until you click back |
+| G14 | File manager: click a pane, Ctrl+A, Esc | All rows selected (Send/Receive enabled), then none |

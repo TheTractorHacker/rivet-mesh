@@ -69,7 +69,7 @@ Rights constants (canonical MU:40-63): REMOTECONTROL 8, AGENTCONSOLE 0x10, WAKED
 - Server sends text frame `c` (or `cr` if recording) to both peers (MR:489, 564-565, 580).
 - Client then sends: (a) optional text JSON `{...options,type:'options'}` (terminal: cols, rows, consent, protocol; desktop: tsid, consent, autolock; files: consent), (b) text frame with the protocol number as a decimal string (`"1"`,`"2"`,`"5"`,`"6"`) (AR:154-158; agent MC:3600-3617).
 - Protocol numbers (MR:42-57): 1 terminal, 2 desktop, 4 registry, 5 files, 6 admin PowerShell, 8 user shell, 9 user PowerShell, 10 single-file HTTP download, 100/101 AMT, 200 messenger. URL `p` must equal the in-band number.
-- In-band control channel: JSON text with `ctrlChannel:"102938"`: `ping`/`pong`, `rtt`, `console` (consent wait text), `metadata`, `close`, WebRTC offers (ignore; stay on websocket). Terminal resize: `{ctrlChannel:'102938',type:'termsize',cols,rows}` (meshctrl.js:2907). Filter these out of terminal output.
+- In-band control channel: JSON text with `ctrlChannel:"102938"`: `ping`/`pong`, `rtt` (the Console sends `{ctrlChannel,type:"rtt",time}` every 10 s on desktop sessions and the agent echoes it back; the Console shows the difference as round trip), `console` (consent wait text), `metadata`, `close`, WebRTC offers (ignore; stay on websocket). Terminal resize: `{ctrlChannel:'102938',type:'termsize',cols,rows}` (meshctrl.js:2907). Filter these out of terminal output.
 - Relay forwards frames verbatim with pause/resume flow control; it never parses them.
 
 ## 5. Wire formats

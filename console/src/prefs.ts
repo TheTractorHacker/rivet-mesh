@@ -6,7 +6,26 @@ import * as path from 'path';
 
 export interface Bounds { x: number; y: number; width: number; height: number }
 export interface SavedBounds extends Bounds { maximized?: boolean }
-interface PrefsFile { clipSync?: boolean; bounds?: Record<string, SavedBounds> }
+interface PrefsFile { clipSync?: boolean; bounds?: Record<string, SavedBounds>; views?: Record<string, DeviceView> }
+
+/** Remembered remote desktop view settings, per device. Display choices only: no credentials, no clipboard, no paths. */
+export interface DeviceView { preset: 'low' | 'bal' | 'sharp' | 'custom'; quality: number; scalePct: number; timer: number; type: 1 | 2 | 4; zoom: string; swapMouse: boolean; reverseWheel: boolean }
+export const DEFAULT_VIEW: DeviceView = { preset: 'bal', quality: 40, scalePct: 100, timer: 50, type: 1, zoom: 'fit', swapMouse: false, reverseWheel: false };
+export const ZOOMS = ['fit', 'actual', '50', '75', '125', '150', '200'];
+const TIMERS = [100, 50, 33, 20];
+/** Anything that is not exactly a known value falls back to the default for that field; unknown fields are dropped. */
+export function sanitizeView(raw: unknown): DeviceView {
+  const r: any = raw && typeof raw === 'object' ? raw : {};
+  const d = DEFAULT_VIEW;
+  const num = (v: unknown, lo: number, hi: number, def: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(lo, Math.min(hi, Math.round(v))) : def);
+  return {
+    preset: ['low', 'bal', 'sharp', 'custom'].includes(r.preset) ? r.preset : d.preset,
+    quality: num(r.quality, 5, 100, d.quality), scalePct: num(r.scalePct, 10, 100, d.scalePct),
+    timer: TIMERS.includes(r.timer) ? r.timer : d.timer, type: [1, 2, 4].includes(r.type) ? r.type : d.type,
+    zoom: typeof r.zoom === 'string' && ZOOMS.includes(r.zoom) ? r.zoom : d.zoom,
+    swapMouse: r.swapMouse === true, reverseWheel: r.reverseWheel === true,
+  };
+}
 const MAX_REMEMBERED = 50;
 
 export class Prefs {
@@ -19,6 +38,13 @@ export class Prefs {
   /** Automatic clipboard sync. On unless the technician switched it off. */
   clipSync(): boolean { this.load(); return this.data.clipSync !== false; }
   setClipSync(on: boolean): void { this.load(); this.data.clipSync = !!on; this.save(); }
+
+  getView(key: string): DeviceView | undefined { this.load(); const v = this.data.views?.[key]; return v ? sanitizeView(v) : undefined; }
+  setView(key: string, v: unknown): void {
+    this.load(); const m = (this.data.views ??= {}); delete m[key]; m[key] = sanitizeView(v);
+    for (const k of Object.keys(m).slice(0, Math.max(0, Object.keys(m).length - MAX_REMEMBERED))) delete m[k];
+    this.save();
+  }
 
   getBounds(key: string): SavedBounds | undefined {
     this.load(); const b = this.data.bounds?.[key];

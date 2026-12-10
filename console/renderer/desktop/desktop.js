@@ -1,9 +1,12 @@
 'use strict';
 const api = window.desktopApi;
+const L = window.DesktopLogic;
 const $ = (id) => document.getElementById(id);
 const cv = $('cv'), ctx = cv.getContext('2d', { alpha: false });
 let name = 'Device', state = 'connecting', viewOnly = false, viewOnlyForced = false, fitMode = 'fit';
 let remoteW = 0, remoteH = 0, frames = 0, dirty = false, fps = 0;
+let priorSecs = 0, swapMouse = false, reverseWheel = false, rttMs = -1, selDisplay = 0, reconnects = 0, lastSummary = '';
+const meter = new L.RateMeter(5000);
 let drawChain = Promise.resolve(), epoch = 0;
 
 // ---- connection state pill, session timer, automatic reconnect ------------------------------------------------------
@@ -24,7 +27,7 @@ function scheduleRetry(detail) {
   show(); $('bRetryCancel').hidden = false;
   retryT = setInterval(() => { left--; if (left <= 0) { stopRetry(); reconnectNow(); } else show(); }, 1000);
 }
-function reconnectNow() { stopRetry(); overlay('Connecting...'); remoteW = 0; api.reconnect(); }
+function reconnectNow() { stopRetry(); reconnects++; overlay('Connecting...'); remoteW = 0; api.reconnect(); }
 
 // ---- clipboard sync indicator -------------------------------------------------------------------------------------------
 let clipOn = false, clipAllowed = true, clipNote = '';
@@ -67,7 +70,7 @@ let shownFps = -1, shownState = '';
 setInterval(() => { fps = frames; frames = 0; if (fps !== shownFps || state !== shownState) { shownFps = fps; shownState = state; setTitle(); } }, 1000);
 
 // ---- overlay / status -----------------------------------------------------------------------------------------
-function overlay(text, retry) { $('overlay').hidden = !text; $('ovText').textContent = text || ''; $('bRetry').hidden = !retry; }
+function overlay(text, retry) { $('overlay').hidden = !text; $('ovText').textContent = text || ''; $('bRetry').hidden = !retry; if (!text || !/^Disconnected/.test(text)) $('ovSummary').hidden = true; }
 let toastT;
 function toast(text, err) { const t = $('toast'); t.textContent = text; t.className = err ? 'err' : ''; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, err ? 9000 : 3500); }
 function status(text, err) { const s = $('status'); s.textContent = text || ''; s.className = err ? 'err' : ''; s.title = text || ''; }
@@ -97,10 +100,9 @@ function drawTiles(ev) {
 function layout() {
   if (!remoteW) return;
   const st = $('stage');
-  if (fitMode === 'actual') { cv.style.width = remoteW + 'px'; cv.style.height = remoteH + 'px'; st.style.alignItems = 'flex-start'; st.style.justifyContent = 'flex-start'; return; }
-  st.style.alignItems = 'center'; st.style.justifyContent = 'center';
-  const k = Math.min(st.clientWidth / remoteW, st.clientHeight / remoteH);
-  cv.style.width = Math.max(1, Math.floor(remoteW * k)) + 'px'; cv.style.height = Math.max(1, Math.floor(remoteH * k)) + 'px';
+  const z = L.zoomSize(fitMode, remoteW, remoteH, st.clientWidth, st.clientHeight);
+  cv.style.width = z.w + 'px'; cv.style.height = z.h + 'px';
+  st.style.alignItems = z.scroll ? 'flex-start' : 'center'; st.style.justifyContent = z.scroll ? 'flex-start' : 'center';
 }
 window.addEventListener('resize', layout);
 new ResizeObserver(() => layout()).observe($('stage')); // the stage also changes size without a window resize (notify banner shown or dismissed)
@@ -113,8 +115,11 @@ api.onEvent((ev) => {
       if (ev.state === 'connected') { stopRetry(); startTimer(); overlay(remoteW ? '' : 'Waiting for the first frame...'); }
       else if (ev.state === 'waiting') overlay('Waiting for the user at the device to accept the connection...');
       else if (ev.state === 'closed') {
+        const wasLive = timerT !== null; rttMs = -1; renderRtt();
+        if (wasLive) { showSummary(); priorSecs = sessionSecs(); }
         stopTimer(); const revivable = !/launch again from Rivet/i.test(ev.detail || ''); // an expired launch session cannot be revived here
         overlay('Disconnected' + (ev.detail ? ': ' + ev.detail : ''), revivable);
+        if (wasLive) { $('ovSummary').textContent = lastSummary; $('ovSummary').hidden = false; }
         if (revivable && wasConnected && !closing) scheduleRetry(ev.detail || '');
       }
       else overlay('Connecting...');
@@ -122,11 +127,12 @@ api.onEvent((ev) => {
     case 'screen': resetCanvas(ev.w, ev.h); overlay(''); wasConnected = true; retryN = 0; cv.focus(); break;
     case 'tiles': drawTiles(ev); break;
     case 'displays': {
-      const sel = $('sDisplay'); const list = ev.displays || [];
+      const sel = $('sDisplay'); const list = ev.displays || []; selDisplay = ev.selected;
       sel.hidden = list.length < 2; sel.textContent = '';
-      for (const d of list) { const o = document.createElement('option'); o.value = String(d); o.textContent = d === 65535 ? 'All displays' : 'Display ' + d; if (d === ev.selected) o.selected = true; sel.appendChild(o); }
+      for (const d of list) { const o = document.createElement('option'); o.value = String(d); o.textContent = L.displayLabel(d, ev.geometry); if (d === ev.selected) o.selected = true; sel.appendChild(o); }
       break;
     }
+    case 'rtt': rttMs = Number(ev.ms); renderRtt(); break;
     case 'message': status(ev.text); break;
     case 'consent': overlay(ev.text || 'Waiting for the user at the device to accept the connection...'); break;
     case 'inputlock': $('bLock').setAttribute('aria-pressed', String(!!ev.locked)); break;
@@ -149,7 +155,7 @@ function remotePos(e) {
   const cl = (v, n) => Math.max(0, Math.min(n - 1, v));
   return { x: cl(Math.floor(((e.clientX - r.left) * cv.width) / (r.width || 1)), cv.width), y: cl(Math.floor(((e.clientY - r.top) * cv.height) / (r.height || 1)), cv.height) };
 }
-const btnName = (b) => (b === 0 ? 'left' : b === 1 ? 'middle' : b === 2 ? 'right' : null);
+const btnName = (b) => { const n = b === 0 ? 'left' : b === 1 ? 'middle' : b === 2 ? 'right' : null; return n && L.swapButton(n, swapMouse); };
 let pendingMove = null, moveQueued = false;
 cv.addEventListener('mousemove', (e) => {
   if (viewOnly) return; pendingMove = remotePos(e);
@@ -161,7 +167,7 @@ window.addEventListener('mouseup', (e) => { if (viewOnly) return; const b = btnN
 cv.addEventListener('wheel', (e) => {
   e.preventDefault(); if (viewOnly) return;
   const p = remotePos(e); const unit = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 400 : 1;
-  const delta = Math.max(-1440, Math.min(1440, Math.round(-e.deltaY * unit * 3.6)));
+  const delta = L.wheelDelta(Math.max(-1440, Math.min(1440, Math.round(-e.deltaY * unit * 3.6))), reverseWheel);
   if (delta) api.mouse({ kind: 'wheel', x: p.x, y: p.y, delta });
 }, { passive: false });
 cv.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -194,7 +200,7 @@ window.addEventListener('blur', () => api.releaseKeys());
 // ---- toolbar --------------------------------------------------------------------------------------------------
 function setViewOnly(on, forced) {
   viewOnly = on; viewOnlyForced = !!forced; const b = $('bView');
-  b.setAttribute('aria-pressed', String(on)); b.disabled = viewOnlyForced; b.title = forced ? 'Your rights on this device are view only' : b.title;
+  b.setAttribute('aria-pressed', String(on)); b.disabled = viewOnlyForced; $('viewBadge').hidden = !on; for (const id of ['bKeys', 'bTypeGo', 'bCad']) $(id).disabled = on; b.title = forced ? 'Your rights on this device are view only' : b.title;
   if (on) api.releaseKeys();
 }
 $('bView').onclick = () => api.setViewOnly(!viewOnly);
@@ -212,21 +218,35 @@ $('bClipGet').onclick = () => { status('Fetching device clipboard...'); api.clip
 $('cClipAuto').onchange = (e) => api.clipAuto(e.target.checked);
 clipAllowed = false; renderClipInd(); // until main says what this window may do
 
-const menus = [['bClip', 'pClip'], ['bKbd', 'pKbd'], ['bSet', 'pSet'], ['bHelp', 'pHelp']];
+const menus = [['bKeys', 'pKeys'], ['bClip', 'pClip'], ['bType', 'pType'], ['bKbd', 'pKbd'], ['bDet', 'pDet'], ['bSet', 'pSet'], ['bHelp', 'pHelp']];
 function hideMenus() { for (const [b, p] of menus) { $(p).hidden = true; $(b).setAttribute('aria-expanded', 'false'); } }
 function closeMenus() { hideMenus(); cv.focus(); }
-for (const [b, p] of menus) $(b).onclick = (e) => { e.stopPropagation(); const open = $(p).hidden; hideMenus(); $(p).hidden = !open; $(b).setAttribute('aria-expanded', String(open)); };
+for (const [b, p] of menus) $(b).onclick = (e) => { e.stopPropagation(); const open = $(p).hidden; hideMenus(); $(p).hidden = !open; $(b).setAttribute('aria-expanded', String(open)); if (open && p === 'pDet') renderDetails(); if (open && p === 'pType') $('tText').focus(); };
 document.addEventListener('click', (e) => { if (!e.target.closest('.menu')) hideMenus(); });
 
+// ---- settings: sent to the device and remembered per device (main stores only these validated fields) -----------------------
+function currentView() {
+  return { preset: $('sPreset').value, quality: Number($('rQ').value), scalePct: Number($('rS').value), timer: Number($('sT').value), type: Number($('sE').value), zoom: fitMode, swapMouse, reverseWheel };
+}
+function saveView() { api.saveView(currentView()); }
 function pushSettings() {
   $('oQ').textContent = $('rQ').value; $('oS').textContent = $('rS').value;
   api.setSettings({ type: Number($('sE').value), quality: Number($('rQ').value), scalePct: Number($('rS').value), timer: Number($('sT').value) });
+  saveView();
+}
+function applyView(v) {
+  if (!v) return;
+  $('sPreset').value = v.preset; $('rQ').value = v.quality; $('rS').value = v.scalePct; $('sT').value = String(v.timer); $('sE').value = String(v.type);
+  $('oQ').textContent = v.quality; $('oS').textContent = v.scalePct;
+  fitMode = v.zoom || 'fit'; $('sFit').value = fitMode; swapMouse = !!v.swapMouse; reverseWheel = !!v.reverseWheel; $('cSwap').checked = swapMouse; $('cRev').checked = reverseWheel; layout();
 }
 for (const id of ['rQ', 'rS', 'sT', 'sE']) $(id).onchange = () => { $('sPreset').value = 'custom'; pushSettings(); };
 const PRESETS = { low: { q: 20, s: 50, t: '100' }, bal: { q: 40, s: 100, t: '50' }, sharp: { q: 75, s: 100, t: '50' } };
-$('sPreset').onchange = (e) => { const p = PRESETS[e.target.value]; if (!p) return; $('rQ').value = p.q; $('rS').value = p.s; $('sT').value = p.t; pushSettings(); };
+$('sPreset').onchange = (e) => { const p = PRESETS[e.target.value]; if (!p) { saveView(); return; } $('rQ').value = p.q; $('rS').value = p.s; $('sT').value = p.t; pushSettings(); };
 $('rQ').oninput = () => { $('oQ').textContent = $('rQ').value; }; $('rS').oninput = () => { $('oS').textContent = $('rS').value; };
-$('sFit').onchange = (e) => { fitMode = e.target.value; layout(); };
+$('sFit').onchange = (e) => { fitMode = e.target.value; layout(); saveView(); };
+$('cSwap').onchange = (e) => { swapMouse = e.target.checked; saveView(); };
+$('cRev').onchange = (e) => { reverseWheel = e.target.checked; saveView(); };
 $('bRefresh').onclick = () => { api.refresh(); closeMenus(); };
 
 // On-screen keyboard stub: sends physical key codes through the same path as the real keyboard.
@@ -243,6 +263,65 @@ for (const [label, code, key] of KEYS) {
   };
   $('keys').appendChild(b);
 }
+
+// ---- special keys menu (the chords come from main, so the list and the wire format live in one place: src/desktop/specialkeys.ts) ---------------
+function buildKeys(combos) {
+  const root = $('pKeys'); root.textContent = '';
+  const add = (label, fn) => { const b = document.createElement('button'); b.textContent = label; b.setAttribute('role', 'menuitem'); b.onclick = () => { if (!viewOnly) fn(); closeMenus(); }; root.appendChild(b); };
+  const head = (t) => { const d = document.createElement('div'); d.className = 'grp'; d.textContent = t; root.appendChild(d); };
+  head('System'); add('Ctrl+Alt+Del', () => api.ctrlAltDel());
+  const groups = [['system', null], ['window', 'Windows and tasks'], ['keys', 'Single keys']];
+  for (const [g, title] of groups) {
+    const list = (combos || []).filter((c) => c.group === g); if (!list.length) continue;
+    if (title) head(title);
+    for (const c of list) add(c.label, () => api.combo(c.id));
+  }
+}
+
+// ---- type text (a typed-in box; unrelated to the clipboard, so it needs no clipboard permission) ------------------------------------
+$('tText').oninput = () => { $('tCount').textContent = $('tText').value.length + ' / 2000'; };
+$('bTypeGo').onclick = () => {
+  const t = $('tText').value; if (!t || viewOnly) return;
+  api.typeText(t.replace(/\r\n?/g, '\n')); toast(`Typing ${t.length} character${t.length === 1 ? '' : 's'} on the device...`); closeMenus();
+};
+
+// ---- screenshot of the remote screen (saved through a native save dialog in main; nothing is logged) ----------------------------------
+$('bShot').onclick = () => {
+  if (!remoteW) { toast('There is no screen to capture yet.', true); return; }
+  cv.toBlob(async (blob) => {
+    try {
+      if (!blob) { toast('Could not capture the screen.', true); return; }
+      const r = await api.screenshot(await blob.arrayBuffer());
+      if (r && r.ok) toast('Screenshot saved' + (r.name ? ' (' + r.name + ')' : ''));
+      else if (r && !r.canceled) toast(r.error || 'Could not save the screenshot.', true);
+    } catch { toast('Could not save the screenshot.', true); }
+  }, 'image/png');
+};
+
+// ---- connection details, round trip, session summary ------------------------------------------------------------------------------
+function renderRtt() { const r = $('rtt'); r.hidden = !(rttMs >= 0); r.textContent = rttMs >= 0 ? rttMs + ' ms' : ''; }
+function sessionSecs() { return priorSecs + (since && timerT ? (Date.now() - since) / 1000 : 0); }
+function filesCount() { const all = [...xjobs.values()]; return { sent: all.filter((x) => x.state === 'done').length, failed: all.filter((x) => x.state === 'failed').length }; }
+function showSummary() { const f = filesCount(); lastSummary = L.summarizeSession({ secs: sessionSecs(), bytes: perf.bytes, reconnects, filesSent: f.sent, filesFailed: f.failed }); }
+function renderDetails() {
+  const dl = $('detList'); if ($('pDet').hidden) return; dl.textContent = '';
+  const encs = { 1: 'JPEG', 2: 'PNG', 4: 'WebP' }, fpsMax = { 100: 10, 50: 20, 33: 30, 20: 50 };
+  const z = remoteW ? L.zoomSize(fitMode, remoteW, remoteH, $('stage').clientWidth, $('stage').clientHeight) : null;
+  const rows = [
+    ['State', $('connText').textContent],
+    ['Remote screen', remoteW ? remoteW + ' x ' + remoteH : 'not known yet'],
+    ['Shown at', z ? z.w + ' x ' + z.h + ' (' + Math.round((z.w / remoteW) * 100) + '%)' : '-'],
+    ['Display', $('sDisplay').hidden ? 'Single display' : L.displayLabel(selDisplay, null)],
+    ['Frame rate', fps + ' fps'],
+    ['Bitrate', L.fmtRate(meter.rate())],
+    ['Received', L.fmtBytes(perf.bytes)],
+    ['Round trip', rttMs >= 0 ? rttMs + ' ms' : 'not measured'],
+    ['Encoding', (encs[Number($('sE').value)] || '?') + ', quality ' + $('rQ').value + ', ' + $('rS').value + '% scale, up to ' + (fpsMax[Number($('sT').value)] || '?') + ' fps'],
+    ['Connected for', timerT ? L.fmtDuration(sessionSecs()) : '-'],
+  ];
+  for (const [k, v] of rows) { const dt = document.createElement('dt'), dd = document.createElement('dd'); dt.textContent = k; dd.textContent = v; dl.append(dt, dd); }
+}
+setInterval(() => { meter.push(Date.now(), perf.bytes); renderDetails(); }, 1000);
 
 // ---- file transfer list (progress and Cancel for dropped files) ---------------------------------------------------
 const fmt = (n) => (n >= 1073741824 ? (n / 1073741824).toFixed(1) + ' GB' : n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n >= 1024 ? Math.round(n / 1024) + ' KB' : n + ' B');
@@ -282,5 +361,5 @@ window.addEventListener('dragleave', () => { dragDepth = Math.max(0, dragDepth -
 window.addEventListener('drop', () => { dragDepth = 0; $('drop').hidden = true; });
 
 api.ready().then((info) => {
-  if (!info) return; name = String(info.name || 'Device'); setTitle(); applyCaps(info.caps); setClipMode(!!info.clipAuto); setViewOnly(!!info.viewOnly, !!info.forced);
+  if (!info) return; name = String(info.name || 'Device'); setTitle(); applyCaps(info.caps); setClipMode(!!info.clipAuto); setViewOnly(!!info.viewOnly, !!info.forced); buildKeys(info.combos); applyView(info.view);
 });
