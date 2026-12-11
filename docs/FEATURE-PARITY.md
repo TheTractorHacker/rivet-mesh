@@ -22,7 +22,7 @@ The Console keeps contract v1.2 and the `capabilities` booleans (`clipboard`, `f
 | Multi-monitor selection | Existed (selector with 2+ displays, All displays); Built: shows each display's resolution from the agent's geometry | cmd 11/12/82 | Existed + polish |
 | View only / "Input" toggle | Existed; Built: visible "View only" badge and disabled input helpers | Rights bits + local gate | Existed + polish |
 | Lock remote input (keyboard/mouse lock) | Existed (`Lock device input`, cmd 87) | Agent command | Existed |
-| Clipboard in/out buttons, auto clipboard | Existed (rc.2: automatic sync, indicator) | Control channel get/setclip, text only | Existed |
+| Clipboard in/out buttons, auto clipboard | Existed (rc.2: automatic sync, indicator; Unreleased: background push of local copies, retried device copies; MeshCentral's own web UI polls the device once a second) | Control channel get/setclip, text only | Existed |
 | Clipboard dialog | Existed (menu: send, get, auto) | Same | Existed |
 | "Type" dialog (type text on remote) | Built: "Type text" box, 2000 chars. Ctrl+Shift+V (clipboard as keystrokes) existed | Unicode key packets (cmd 85) | Built |
 | Latency indicator | Built: round trip every 10 s next to the timer and in Details | In-band `rtt` message on the control channel; the agent echoes it (`agents/meshcore.js` case 'rtt') | Built. Shows nothing if an agent does not answer |

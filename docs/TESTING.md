@@ -88,3 +88,21 @@ All unverified on Windows. Automated coverage on Linux: `test/features-unit.js`,
 | G12 | Terminal: A+ twice, close, open again | Font size is remembered; Ctrl+0 resets; Clear empties the window but not the device; Paste types the clipboard |
 | G13 | Chat: switch to another window, have the user send a message | Window title shows "(1) ..." until you click back |
 | G14 | File manager: click a pane, Ctrl+A, Esc | All rows selected (Send/Receive enabled), then none |
+
+## H. Clipboard smoothness checks (Windows, Unreleased build)
+All unverified on Windows. Automated coverage on Linux: `test/clipsync-smooth-unit.js`, `test/clipsync-unit.js`, `test/desktop-renderer-smoke.js`. Use a service-mode MeshAgent device (that is where the flash happens) and a stopwatch or screen recording of the device. Record times.
+| # | Step | Expect |
+|---|---|---|
+| H1 | Copy a sentence in a local app. Click into the session, wait one second, press Ctrl+V in Notepad on the device | Pastes at once (no visible delay); toolbar went syncing then "sent hh:mm" before you pressed Ctrl+V |
+| H2 | Copy text A locally, immediately click into the session and press Ctrl+V within half a second | Text A pastes (never the previous text); a short wait is acceptable, at most 2.5 s |
+| H3 | Copy five different texts locally in quick succession (a second apart or less), then Ctrl+V | The last one pastes; the device was not hit by five helper starts per second |
+| H4 | In Notepad on the device select text, Ctrl+C, then switch to a local app without waiting and paste | The device text pastes locally, even when the device is slow (it may take up to 1.5 s); toolbar "received hh:mm" |
+| H5 | Watch the device screen through H1 to H4 | Note every cmd window flash: how many, and when (on a push, on a pull, on the copy retries). Flash count per action is the number this work wants |
+| H6 | Copy text X locally; in the session press Ctrl+C on the device with nothing selected (device clipboard unchanged), then paste locally | X still pastes locally (nothing was overwritten) |
+| H7 | Press Ctrl+C on the device, and within a second copy text Y in a local app | Y stays your local clipboard |
+| H8 | Stop the agent service on the device (or disable the clipboard on the server), copy locally | Toolbar shows "problem: ..." and the status line says why; no repeated problem every 0.4 s. Restore the agent, copy again: the problem clears by itself |
+| H9 | Disconnect the network for 20 s and reconnect while focused | After reconnect the first focus (or Ctrl+V) sends your clipboard once; no stuck "syncing" |
+| H10 | Click out of the window and copy locally, click back in | The text is sent once after focus (no sends while the window was unfocused) |
+| H11 | Sync off (Ctrl+Alt+Shift+C), copy locally, Ctrl+V on the device | Old device text pastes; nothing is sent |
+| H12 | View only on, copy locally | Nothing is sent; toolbar unchanged |
+| H13 | Right-click > Copy in a device application, then Ctrl+V locally | Not detected by design (see `docs/CLIPBOARD.md` known limits); it arrives when you leave the window. Record whether that is acceptable |
