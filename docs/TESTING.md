@@ -49,3 +49,42 @@ Setup: a Windows 10 or 11 test machine for the console (snapshot first) and a se
 
 ## E. What to measure on Windows (not measurable on Linux)
 Idle CPU of the app with a static desktop session open; fps with a busy screen; behaviour with display scaling at 125/150%; first-launch time (antivirus scanning the install folder); drive listing with a disconnected network drive mapped (must not freeze).
+
+## F. rc.2 manual checks (Windows, installed Rivet Console 0.1.0-rc.2)
+| # | Step | Expect |
+|---|---|---|
+| F1 | Open a remote desktop; copy text in a local app; click into the session; press Ctrl+V on the device | Text pastes. Toolbar shows "Clipboard sync: on (sent hh:mm)". |
+| F2 | On the device select text, press Ctrl+C; click out of the session window (or just paste locally while still focused) | Local paste gives the device text. Indicator shows "received hh:mm". |
+| F3 | Repeat F1 five times with the SAME text | Only the first paste sends (indicator time does not change); no loops, no flicker |
+| F4 | Watch the device screen during F1/F2 | Note whether a console window flashes. EXPECTED on a service agent (upstream MeshAgent, `docs/CLIPBOARD.md`). Report how often and how long |
+| F5 | Press Ctrl+Shift+V with text in the local clipboard (cursor in Notepad on the device) | Text is typed (line breaks as Enter). Watch for any flash: there should be none |
+| F6 | Turn sync off (Ctrl+Alt+Shift+C), paste on device | Old device clipboard pastes; indicator says off. Close and reopen the session: still off |
+| F7 | View only on, copy locally, focus the window | Nothing sent; indicator unchanged |
+| F8 | Drag one file from Explorer onto the session | Blue drop overlay, then a list with progress and "Saved on the device in C:\Users\Public\Desktop"; file is there |
+| F9 | Drag a folder with sub-folders and a few files | Whole tree arrives; Cancel during the transfer stops it; closing the window mid-transfer asks first |
+| F10 | Drop a file with the session's file transfer switched off by policy | A red message says file transfer is not enabled |
+| F11 | Unplug the network cable for 10 s during a session (or stop the device agent) | "Disconnected: ... Reconnecting in N s (attempt 1 of 3)", then it reconnects by itself; Stop trying works |
+| F12 | Ctrl+Alt+Shift+F, again Ctrl+Alt+Shift+F | Fullscreen on and off |
+| F13 | Ctrl+Alt+Shift+D | The session ends (asks first if a transfer runs) |
+| F14 | Move and resize the session window, close, open the same device again | Same size, position (and maximised state) |
+| F15 | Help > Check for updates | "Updates are not set up for this build..." (no feed). No network call |
+| F16 | Tab through the toolbar with the keyboard | Visible focus outline on every control; menus announce expanded/collapsed |
+
+## G. Feature-parity manual checks (Windows, Unreleased build)
+All unverified on Windows. Automated coverage on Linux: `test/features-unit.js`, `test/desktop-renderer-smoke.js`, `test/renderer-extras-smoke.js`.
+| # | Step | Expect |
+|---|---|---|
+| G1 | Special keys > Alt+Tab with two windows open on the device | The device switches windows (your own computer does not) |
+| G2 | Special keys > Windows key, then Win+D, Win+L | Start menu opens; desktop shows; the device locks |
+| G3 | Special keys > Ctrl+Shift+Esc | Task Manager opens on the device |
+| G4 | Turn View only on; open Special keys | Menu button, Type text and Ctrl+Alt+Del are disabled; "View only" badge shows |
+| G5 | Type text: open a Notepad on the device, put the text cursor in it, type a few lines in the box, Type it | Text appears with line breaks as Enter |
+| G6 | Screenshot | Save dialog with `Desktop-<device>-<date>.png`; file opens and matches the session; Cancel saves nothing |
+| G7 | Zoom: 50%, 200%, back to Scale to fit; close the window and reopen the same device | Canvas follows the choice (scrolls at 200%); the choice, quality preset and mouse options are still set after reopening |
+| G8 | Swap mouse buttons on, right-click and left-click on the device | Buttons are swapped; wheel direction flips with Reverse wheel |
+| G9 | Device with two monitors | Display selector lists each display with its resolution; All displays works |
+| G10 | Details menu during a busy screen | Frame rate, bitrate and received data move; round trip shows in ms (a number after the first 10 s tick at the latest) |
+| G11 | Stop the device agent mid-session | After the reconnect tries fail, the overlay shows "Session lasted mm:ss, received ..." |
+| G12 | Terminal: A+ twice, close, open again | Font size is remembered; Ctrl+0 resets; Clear empties the window but not the device; Paste types the clipboard |
+| G13 | Chat: switch to another window, have the user send a message | Window title shows "(1) ..." until you click back |
+| G14 | File manager: click a pane, Ctrl+A, Esc | All rows selected (Send/Receive enabled), then none |

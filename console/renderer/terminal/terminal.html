@@ -10,11 +10,18 @@
  #state{width:9px;height:9px;border-radius:50%;background:#6b7280} #state.on{background:#34d399} #state.wait{background:#fbbf24}
  #status{flex:1;color:#9aa4b2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
  button{padding:4px 12px;border:0;border-radius:6px;background:#3b82f6;color:#fff;cursor:pointer} button[hidden]{display:none}
+ .tools{display:flex;gap:4px;align-items:center} button.g{background:#222831;border:1px solid #2c323b;padding:3px 9px} button.g:hover{background:#2a323d} button:focus-visible{outline:2px solid #93c5fd;outline-offset:2px} #fs{min-width:2ch;text-align:center;color:#9aa4b2}
  #wrap{flex:1;min-height:0;padding:6px 0 0 8px;box-sizing:border-box} #term{height:100%}
 </style></head><body>
-<div id="bar"><span id="state"></span><span id="status">Connecting...</span><button id="re" hidden>Reconnect</button></div>
+<div id="bar"><span id="state"></span><span id="status">Connecting...</span><button id="re" hidden>Reconnect</button>
+  <span class="tools" role="toolbar" aria-label="Terminal tools">
+    <button id="bCopy" class="g" title="Copy the selected text (Ctrl+Shift+C)">Copy</button><button id="bPaste" class="g" title="Paste into the session (Ctrl+Shift+V)">Paste</button>
+    <button id="bAll" class="g" title="Select everything in the scrollback (Ctrl+Shift+A)">Select all</button><button id="bClear" class="g" title="Clear this window's scrollback (Ctrl+Shift+K). The device is not told.">Clear</button>
+    <button id="bSmall" class="g" title="Smaller text (Ctrl+Minus)" aria-label="Smaller text">A-</button><span id="fs" title="Font size">14</span><button id="bBig" class="g" title="Bigger text (Ctrl+Plus; Ctrl+0 resets)" aria-label="Bigger text">A+</button>
+  </span></div>
 <div id="wrap"><div id="term"></div></div>
 <script src="vendor/xterm.js"></script>
 <script src="vendor/addon-fit.js"></script>
+<script src="logic.js"></script>
 <script src="terminal.js"></script>
 </body></html>

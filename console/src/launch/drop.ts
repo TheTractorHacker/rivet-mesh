@@ -10,7 +10,7 @@ import { FILES_DISABLED_MESSAGE, launchSessionMayTransferFiles, SessionLike } fr
 
 export interface DropSessionInfo extends SessionLike { os: string }
 export interface XferQueueLike { on(ev: 'update', f: (j: any) => void): unknown; off(ev: 'update', f: (j: any) => void): unknown; cancel(id: number): void; list?(): any[] }
-export type DropOutcome = { ok: true; queue: XferQueueLike; ids: number[] } | { ok: false; message: string };
+export type DropOutcome = { ok: true; queue: XferQueueLike; ids: number[]; /** Where on the device the files land (shown to the technician). */ dest?: string } | { ok: false; message: string };
 
 export interface DropDeps {
   /** The launch session this client belongs to, if any (direct-mode clients are not launch sessions). */
@@ -53,8 +53,9 @@ export function handleDesktopDrop(deps: DropDeps, info: { nodeid: string; paths:
     } else os = deps.directOs(info.nodeid);
     if (os === undefined) { deps.log('drop: unknown device'); return { ok: false, message: 'The device is not known to this session.' }; }
     try {
-      const r = await deps.upload(c, info.nodeid, info.paths, deps.dropDir(os));
-      return { ok: true, queue: r.queue, ids: r.ids };
+      const dest = deps.dropDir(os);
+      const r = await deps.upload(c, info.nodeid, info.paths, dest);
+      return { ok: true, queue: r.queue, ids: r.ids, dest };
     } catch (e) { deps.log('drop: upload could not start'); return { ok: false, message: userMessage(e) }; }
   };
   const c = info.client;

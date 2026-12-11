@@ -19,6 +19,8 @@ import { readDirectMode } from './policy';
 import { setFilesAudit, getTransferQueue, anyTransferActive } from './files/host';
 import { handleDesktopDrop, whenDropsQueued, dropDir, dropsInFlight } from './launch/drop';
 import type { EffectiveCapabilities } from './launch/capabilities';
+import { Prefs } from './prefs';
+import { updateAvailability, checkNow, CheckResult } from './updates';
 mark('main script start'); log(`startup: requires took ${Date.now() - T_REQ0} ms`);
 
 /**
@@ -43,6 +45,17 @@ function initUpdater(): void {
   });
   autoUpdater.on('error', (e) => console.error('updater:', e && e.message));
   autoUpdater.checkForUpdates().catch(() => { /* offline or feed unreachable */ });
+}
+
+/** Help > Check for updates. With no feed (the default) this only explains why; it never makes a network call then. */
+async function manualUpdateCheck(parent?: BrowserWindow | null): Promise<CheckResult> {
+  const av = updateAvailability({ isPackaged: app.isPackaged, feedFileExists: app.isPackaged && fs.existsSync(path.join(process.resourcesPath, 'app-update.yml')) });
+  const r = await checkNow(av, app.getVersion(), () => (require('electron-updater') as typeof import('electron-updater')).autoUpdater);
+  log(`update check: ${r.status}`);
+  const box = { type: 'info' as const, title: 'Check for updates', message: r.message, buttons: r.status === 'available' ? ['Download', 'Later'] : ['OK'], defaultId: 0, cancelId: r.status === 'available' ? 1 : 0, noLink: true };
+  const res = parent && !parent.isDestroyed() ? await dialog.showMessageBox(parent, box) : await dialog.showMessageBox(box);
+  if (r.status === 'available' && res.response === 0) { try { await (require('electron-updater') as typeof import('electron-updater')).autoUpdater.downloadUpdate(); } catch { /* reported by the updater's error event */ } }
+  return r;
 }
 
 let win: BrowserWindow | null = null;
@@ -180,7 +193,7 @@ app.whenReady().then(async () => {
   log(`direct mode ${directMode ? 'ON (machine policy)' : 'off'}`);
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { role: 'fileMenu' }, { role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' },
-    { label: 'Help', submenu: [{ label: 'Open log folder', click: () => openLogDir() }, { label: `Version ${app.getVersion()}`, enabled: false }] },
+    { label: 'Help', submenu: [{ label: 'Check for updates...', click: () => { void manualUpdateCheck(BrowserWindow.getFocusedWindow() ?? win); } }, { label: 'Open log folder', click: () => openLogDir() }, { label: `Version ${app.getVersion()}`, enabled: false }] },
   ]));
   initUpdater();
 
@@ -227,6 +240,7 @@ app.whenReady().then(async () => {
       },
       dropDir, log,
     }, { nodeid: d.nodeid, paths: d.paths, client: d.client }),
+    prefs: new Prefs(path.join(app.getPath('userData'), 'prefs.json')),
     onClipSync: (i) => launch?.sessionOf(i.client)?.reporter.add(i.on ? 'clipboard_sync_on' : 'clipboard_sync_off'),
   });
 
@@ -237,6 +251,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('auth:login', (_e, d: LoginArgs) => (directMode ? doLogin(d) : denied));
   ipcMain.handle('auth:logout', () => { if (!directMode) return false; clearCredentials(); client?.close(); return true; });
   ipcMain.handle('devices:list', () => (directMode ? devices : []));
+  ipcMain.handle('updates:check', async () => { const r = await manualUpdateCheck(win); return { status: r.status, message: r.message }; });
   ipcMain.handle('status:get', () => ({ version: app.getVersion(), directMode, messages: statusLog.slice() }));
 
   win = createWindow();
@@ -248,7 +263,7 @@ app.whenReady().then(async () => {
   const flushLinks = () => { for (const l of earlyLinks.splice(0)) launch!.handleLink(l); };
 
   if (!directMode) {
-    win.setSize(460, 350); win.center();
+    win.setSize(460, 390); win.center();
     await win.loadFile(page('status.html'));
     flushLinks();
     return;

@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('api', {
   login: (d: { server: string; user: string; pass: string; token?: string; remember: boolean; trustHash?: string }) => ipcRenderer.invoke('auth:login', d),
   logout: () => ipcRenderer.invoke('auth:logout'),
   openDevice: (kind: 'desktop' | 'terminal' | 'terminal-ps' | 'files' | 'chat', node: string) => ipcRenderer.invoke('device:open', { kind, node }),
+  checkForUpdates: () => ipcRenderer.invoke('updates:check'),
   getStatus: () => ipcRenderer.invoke('status:get'),
   onStatus: (cb: (m: unknown) => void) => ipcRenderer.on('status:msg', (_e, m) => cb(m)),
   listDevices: () => ipcRenderer.invoke('devices:list'),

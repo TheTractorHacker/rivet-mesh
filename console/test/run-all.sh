@@ -8,8 +8,10 @@ LOGDIR="${RUN_ALL_LOGDIR:-${TMPDIR:-/tmp}/rivet-console-run-all}"; mkdir -p "$LO
 # Each suite's FULL log is kept in $LOGDIR/<suite>.log. A failure prints every FAIL line and the last 30 lines, so an intermittent failure can be diagnosed.
 # Stray xmessage windows (left on the KVM test agent's display by some suites) steal input events, so they are cleared before each suite.
 run() { local name="$1"; shift; pkill -x xmessage 2>/dev/null; if timeout 400 "$@" >"$LOGDIR/$name.log" 2>&1; then echo "PASS  $name"; else echo "FAIL  $name  (full log: $LOGDIR/$name.log)"; grep -E "^(FAIL|ERROR)|FAIL " "$LOGDIR/$name.log" | head -10 | sed 's/^/        > /'; tail -30 "$LOGDIR/$name.log" | sed 's/^/        /'; fails=$((fails+1)); fi; }
-for t in log-unit launch-unit launch-hardening launch-integration desktop-unit desktop-robust terminal-session terminal-hardening chat-session files-basic files-tree files-cancel files-fixes files-large desktop-live; do run "$t" node test/$t.js; done
+for t in log-unit launch-unit launch-hardening launch-integration desktop-unit clipsync-unit desktop-wiring-unit polish-unit features-unit desktop-robust terminal-session terminal-hardening chat-session files-basic files-tree files-cancel files-fixes files-large desktop-live; do run "$t" node test/$t.js; done
 for t in terminal-electron-main terminal-electron-hardening desktop-electron desktop-clip-electron chat-electron launch-parity-electron; do run "$t" env -u ELECTRON_RUN_AS_NODE DISPLAY=:99 npx electron test/$t.js --no-sandbox --disable-gpu; done
+run desktop-renderer-smoke env -u ELECTRON_RUN_AS_NODE DISPLAY=:99 npx electron test/desktop-renderer-smoke.js --no-sandbox --disable-gpu
+run renderer-extras-smoke env -u ELECTRON_RUN_AS_NODE DISPLAY=:99 npx electron test/renderer-extras-smoke.js --no-sandbox --disable-gpu
 run files-ui bash test/files-ui.sh
 # Performance regression checks (generous thresholds; they fail on real regressions, not noise). Numbers: docs/PERFORMANCE.md.
 run perf-startup env -u ELECTRON_RUN_AS_NODE node test/perf-startup.js 3

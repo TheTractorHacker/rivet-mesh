@@ -17,6 +17,7 @@ function safeEmit(t: EventEmitter, ev: string, arg: unknown) {
  * One relay tunnel to a device. Emits:
  *  'text'   (string)  application text frames (e.g. files-channel JSON)
  *  'binary' (Buffer)  application binary frames (e.g. desktop tiles, terminal bytes, file chunks)
+ *  'rtt'    (number)  round-trip time in ms, answer to probeRtt()
  *  'ctrl'   (object)  in-band control messages (console consent text, metadata, close)
  *  'close'
  */
@@ -31,6 +32,8 @@ export class Tunnel extends EventEmitter {
    * as BINARY frames (UTF-8 encoded); the agent ignores them as text frames. See agent-redir-ws-0.1.1.js:259-281.
    */
   sendText(s: string) { this.sendBinary(Buffer.from(s, 'utf8')); }
+  /** Round-trip probe over the in-band control channel (what MeshCentral's web UI shows as latency). The answer arrives as an 'rtt' event in ms. */
+  probeRtt() { this.sendCtrlText(JSON.stringify({ ctrlChannel: CTRL, type: 'rtt', time: Date.now() })); }
   sendJson(o: unknown) { this.sendText(JSON.stringify(o)); }
   sendBinary(b: Buffer | Uint8Array) { if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(b, { binary: true }); }
   /** Handshake and in-band control only: these ARE text frames (options JSON, protocol number, ctrlChannel). */
@@ -83,6 +86,7 @@ export async function openTunnel(c: MeshClient, nodeid: string, protocol: number
           const m = JSON.parse(txt);
           if (m.ctrlChannel === CTRL) {
             if (m.type === 'ping') t.sendCtrlText(JSON.stringify({ ctrlChannel: CTRL, type: 'pong' }));
+            else if (m.type === 'rtt') { const ms = typeof m.time === 'number' ? Date.now() - m.time : NaN; if (ms >= 0 && ms < 600000) safeEmit(t, 'rtt', ms); } // echo of our own rtt probe (the agent answers it)
             else if (m.type !== 'pong') safeEmit(t, 'ctrl', m); // webrtc offers etc. are surfaced but ignored by default
             return;
           }
