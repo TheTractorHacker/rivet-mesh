@@ -37,12 +37,17 @@ function renderClipInd() {
   b.textContent = 'Clipboard sync: ' + (clipOn ? 'on' : 'off') + (clipOn && clipNote ? ' (' + clipNote.replace(/^!/, '') + ')' : '');
   $('cClipAuto').checked = clipOn;
 }
-function setClipMode(on) { clipOn = !!on; clipNote = ''; renderClipInd(); }
+function setClipMode(on) { clipOn = !!on; clipNote = ''; clipLast = ''; renderClipInd(); }
 const hhmm = () => { const d = new Date(); return pad(d.getHours()) + ':' + pad(d.getMinutes()); };
+let clipProblem = false;
+let clipLast = ''; // the last finished note ("sent 14:02"); "syncing" is shown over it and a no-op returns to it
 function clipEvent(ev) {
   if (ev.auto) { // automatic sync: the indicator says what happened; only a problem also goes to the status line (a toast per paste would be noise)
-    if (ev.ok) clipNote = (ev.dir === 'send' ? 'sent ' : 'received ') + hhmm();
-    else { clipNote = '!problem'; status(ev.error || 'Clipboard sync failed', true); $('bClipInd').title = ev.error || 'Clipboard sync problem'; }
+    if (ev.phase === 'start') { clipNote = 'syncing'; }
+    else if (ev.phase === 'skip') { clipNote = clipLast; }
+    else if (ev.ok) { clipLast = clipNote = (ev.dir === 'send' ? 'sent ' : 'received ') + hhmm(); } // the next success also clears an earlier "problem"
+    else { clipLast = clipNote = '!problem' + (ev.short ? ': ' + String(ev.short).slice(0, 40) : ''); clipProblem = true; status(ev.error || 'Clipboard sync failed', true); $('bClipInd').title = ev.error || 'Clipboard sync problem'; }
+    if (ev.ok && !ev.phase && clipProblem) { clipProblem = false; status(''); $('bClipInd').title = 'Clipboard sync'; } // recovered: clear the problem text
     renderClipInd(); return;
   }
   if (ev.ok) toast(ev.dir === 'send' ? `Clipboard sent (${ev.chars} characters)` : `Clipboard received (${ev.chars} characters)`);

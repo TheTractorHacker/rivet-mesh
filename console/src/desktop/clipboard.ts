@@ -13,12 +13,13 @@ export class RemoteClipboard {
   private chain: Promise<unknown> = Promise.resolve();
   constructor(private client: MeshClient, private nodeid: string, private timeoutMs = 8000) {}
 
-  private wait(match: (m: any) => boolean): Promise<any> {
-    return this.client.waitFor(match, this.timeoutMs);
+  private wait(match: (m: any) => boolean, timeoutMs = this.timeoutMs): Promise<any> {
+    return this.client.waitFor(match, timeoutMs);
   }
 
-  async get(): Promise<ClipResult> {
-    const reply = this.wait((m) => m.action === 'msg' && m.type === 'getclip' && typeof m.data === 'string' && (!m.nodeid || m.nodeid === this.nodeid));
+  /** `timeoutMs`: automatic pulls pass a shorter wait; the agent never answers when its clipboard is empty. */
+  async get(timeoutMs?: number): Promise<ClipResult> {
+    const reply = this.wait((m) => m.action === 'msg' && m.type === 'getclip' && typeof m.data === 'string' && (!m.nodeid || m.nodeid === this.nodeid), timeoutMs);
     // Attach a catch so an unused rejection never escapes if send fails synchronously.
     reply.catch(() => {});
     this.client.send({ action: 'msg', type: 'getclip', nodeid: this.nodeid, tag: 3 }); // tag 3: no agent audit entry

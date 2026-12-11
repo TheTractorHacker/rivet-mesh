@@ -6,7 +6,7 @@ const { CLIP_MAX_CHARS } = require('../dist/desktop/clipboard.js');
 let fails = 0;
 const t = async (name, f) => { try { await f(); console.log('PASS ' + name); } catch (e) { fails++; console.log('FAIL ' + name + ': ' + (e && e.message)); } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const FAST = { debounceMs: 15, copyDelayMs: 25, pasteWaitMs: 400 };
+const FAST = { debounceMs: 15, copyRetryMs: [25, 60, 120], pasteWaitMs: 400, pollMs: 20, pushDebounceMs: 30, failBackoffMs: 150, autoGetTimeoutMs: 3000 };
 
 // A fake world: a local clipboard, a device clipboard, call logs. `remote.set` writes the device clipboard, `remote.get` reads it.
 function world(o = {}) {
@@ -35,10 +35,11 @@ function world(o = {}) {
   });
   await t('LOOP GUARD: text pulled from the device is not pushed back on the next focus', async () => {
     const w = world({ local: 'old', device: 'from-device' });
+    w.sync.onFocus(); await sleep(80); w.device = 'from-device';    // 'old' was pushed on focus; then the device user copied something else
     w.sync.onActivity(); w.sync.onBlur(); await sleep(80);
     assert.deepStrictEqual(w.writes, ['from-device']);
     w.sync.onFocus(); await sleep(80);
-    assert.strictEqual(w.sets.length, 0, 'no echo of the pulled text');
+    assert.strictEqual(w.sets.length, 1, 'only the original local text was pushed; no echo of the pulled text');
   });
   await t('LOOP GUARD: text we pushed is not pulled back into the local clipboard', async () => {
     const w = world({ local: 'mine' });
@@ -134,14 +135,14 @@ function world(o = {}) {
     w.setFail = false; w.sync.onFocus(); await sleep(60); assert.strictEqual(w.sets.length, 2); assert.strictEqual(w.device, 'retry');
   });
   await t('automatic empty remote clipboard is silent; manual one reports', async () => {
-    const w = world({ device: '' }); w.sync.onCopyKey(); await sleep(90); assert.strictEqual(w.events.length, 0);
-    await w.sync.getNow(); assert.strictEqual(w.events.length, 1); assert.strictEqual(w.events[0].ok, false);
+    const w = world({ device: '' }); const fin = () => w.events.filter((e) => !e.phase); w.sync.onCopyKey(); await sleep(200); assert.strictEqual(fin().length, 0);
+    await w.sync.getNow(); assert.strictEqual(fin().length, 1); assert.strictEqual(fin()[0].ok, false);
   });
-  await t('sets and gets never overlap (serialized)', async () => {
+  await t('sets never overlap each other and gets never overlap each other', async () => {
     const w = world({ local: 'one', device: 'two' }); let live = 0, max = 0;
-    const g = w.deps.remote.get, s = w.deps.remote.set;
-    w.deps.remote.get = async () => { live++; max = Math.max(max, live); await sleep(30); live--; return g(); };
-    w.deps.remote.set = async (x) => { live++; max = Math.max(max, live); await sleep(30); live--; return s(x); };
+    const g = w.deps.remote.get, s = w.deps.remote.set; let lg = 0, ls = 0;
+    w.deps.remote.get = async () => { lg++; max = Math.max(max, lg); await sleep(30); lg--; return g(); };
+    w.deps.remote.set = async (x) => { ls++; max = Math.max(max, ls); await sleep(30); ls--; return s(x); };
     w.sync = new ClipSync(w.deps, FAST); w.sync.setEnabled(true);
     w.sync.sendNow(); w.sync.getNow(); w.sync.sendNow(); await sleep(250); assert.strictEqual(max, 1);
   });
