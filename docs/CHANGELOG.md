@@ -27,9 +27,9 @@ Feature-parity pass against MeshCentral's own web session UI. The full compariso
 ### Tests
 - New `test/features-unit.js` (27 checks) and `test/renderer-extras-smoke.js` (19 checks); `test/desktop-renderer-smoke.js` grew from 29 to 52 checks.
 
-## 0.1.0-rc.2
+## 0.1.0-rc.3
 
-Polish release after the first real use of rc.1 (Windows build of 2026-11-15). Windows behaviour is unverified until the maintainer runs the checklist in `docs/TESTING.md` ("rc.2 manual checks").
+Clipboard smoothness release (Windows-unverified until the checklist H1-H13 in `docs/TESTING.md` is run).
 
 ### Clipboard (smoother copy and paste with a Windows device; Windows-unverified)
 - The local clipboard is watched (every 0.4 s, only while the window is focused, sync is on and the device is connected; your own clipboard only, nothing is logged) and a change is sent to the device in the background (newest text only, one push at a time). Ctrl+V then finds the device already holding the text and goes through at once; it only waits (at most 2.5 s) when a send is still running.
@@ -39,7 +39,11 @@ Polish release after the first real use of rc.1 (Windows build of 2026-11-15). W
 - A failed send is not forgotten and not hammered (same text retried by the watcher after 5 s; a paste retries at once). The toolbar shows syncing, sent, received, or "problem: <reason>" and recovers on its own on the next success. Timers are cleared on blur, disconnect, switching sync off and closing.
 - The cmd-window flash on the device is still the agent's own behaviour; `docs/CLIPBOARD.md` now records exactly where it comes from, why a server-side patch was not shipped and what to try. New tests: `clipsync-smooth-unit`.
 
-### Clipboard (rc.2)
+## 0.1.0-rc.2
+
+Polish release after the first real use of rc.1 (Windows build of 2026-11-15). Windows behaviour is unverified until the maintainer runs the checklist in `docs/TESTING.md` ("rc.2 manual checks").
+
+### Clipboard
 - Automatic two-way sync (on by default, remembered): local clipboard to the device on focus and just before Ctrl+V, device clipboard back after Ctrl+C/Ctrl+X and when leaving the window. Debounced, hash-based loop guard, 256K character cap, no sync while view only, never polls, no clipboard text in logs or events. Details: `docs/CLIPBOARD.md`.
 - Toolbar indicator and toggle "Clipboard sync: on/off" with the last action.
 - Ctrl+Shift+V types the clipboard on the device without using the agent's clipboard (the workaround for the flashing console window; that flash is upstream MeshAgent behaviour, see `docs/CLIPBOARD.md`).
