@@ -91,10 +91,13 @@ export function registerDesktop(ipc: IpcMain, host: DesktopHost) {
       emit: (ev) => { if (!e.win.isDestroyed()) emit(e, { t: 'clip', ...ev }); },
       canSet: () => !e.viewOnly,
     });
+    sync.setConnected(false);                // not connected yet: the clipboard watcher starts when the device is
     sync.setEnabled(e.auto && e.caps.clipboard);
     s.on('state', (state, detail) => {
       emit(e, { t: 'state', state, detail });
+      if (state !== 'connected') sync.setConnected(false);   // clears every pending timer and the watcher
       if (state === 'connected') {
+        sync.setConnected(true);             // a (re)connection forgets what the device held; the first focus pushes once
         if (e.auto && !e.reportedSync) { e.reportedSync = true; host.onClipSync?.({ nodeid: e.nodeid, client: e.client ?? host.getClient(), on: true }); }
         if (e.win.isFocused()) sync.onFocus();   // a fresh connection starts in sync: the local clipboard is on the device before the first paste
       }
@@ -137,8 +140,8 @@ export function registerDesktop(ipc: IpcMain, host: DesktopHost) {
     entries.set(id, e);
     const saveBounds = () => { if (win.isDestroyed() || win.isFullScreen() || win.isMinimized()) return; try { host.prefs?.setBounds(nodeid, { ...win.getNormalBounds(), maximized: win.isMaximized() }); } catch { /* best effort */ } };
     win.on('close', saveBounds);
-    win.on('focus', () => { if (e.session?.state === 'connected') e.sync?.onFocus(); });
-    win.on('blur', () => { if (e.session?.state === 'connected') e.sync?.onBlur(); });
+    win.on('focus', () => { e.sync?.onFocus(); });   // ClipSync itself knows whether the device is connected
+    win.on('blur', () => { e.sync?.onBlur(); });
     win.on('enter-full-screen', () => emit(e, { t: 'fullscreen', on: true }));
     win.on('leave-full-screen', () => emit(e, { t: 'fullscreen', on: false }));
     // Closing with a transfer running is never silent: ask. Default (Enter / Esc / closing the box) is to let it finish.

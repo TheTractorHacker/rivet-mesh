@@ -41,6 +41,14 @@ app.whenReady().then(async () => {
   check('auto send shows in the indicator, no toast', await js(`/sent \\d\\d:\\d\\d/.test(document.getElementById('bClipInd').textContent) && document.getElementById('toast').hidden`), await js(`document.getElementById('bClipInd').textContent`));
   await emit({ t: 'clip', dir: 'get', ok: false, auto: true, error: 'No clipboard received.' });
   check('auto error turns the indicator red and says why in the status line', await js(`document.getElementById('bClipInd').classList.contains('err') && /No clipboard/.test(document.getElementById('status').textContent)`));
+  await emit({ t: 'clip', dir: 'send', ok: false, auto: true, error: 'long explanation', short: 'device not answering' });
+  check('problem shows a short human message', await js(`/problem: device not answering/.test(document.getElementById('bClipInd').textContent)`), await js(`document.getElementById('bClipInd').textContent`));
+  await emit({ t: 'clip', dir: 'get', ok: true, auto: true, phase: 'start' });
+  check('syncing while a device call runs', await js(`/\\(syncing\\)/.test(document.getElementById('bClipInd').textContent)`));
+  await emit({ t: 'clip', dir: 'get', ok: true, auto: true, phase: 'skip' });
+  check('a no-op call returns to the last note (the problem stays)', await js(`/problem/.test(document.getElementById('bClipInd').textContent)`));
+  await emit({ t: 'clip', dir: 'send', ok: true, auto: true, chars: 3 });
+  check('the next success recovers by itself: red gone, status line cleared', await js(`!document.getElementById('bClipInd').classList.contains('err') && /sent \\d\\d:\\d\\d/.test(document.getElementById('bClipInd').textContent) && document.getElementById('status').textContent === ''`), await js(`document.getElementById('bClipInd').textContent + '|' + document.getElementById('status').textContent`));
   await emit({ t: 'clip', dir: 'send', ok: true, auto: false, chars: 7 });
   check('manual send still toasts', await js(`/Clipboard sent \\(7 characters\\)/.test(document.getElementById('toast').textContent)`));
   await clear(); await js(`document.getElementById('bClipInd').click()`);
